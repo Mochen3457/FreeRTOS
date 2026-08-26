@@ -53,7 +53,7 @@ QueueHandle_t key_queue;
  * */
 key_status_t key_scan(key_press_status_t * key_value)
 {
-    
+
     uint32_t counter = 0;
     key_press_status_t key_status_value = KEY_NOT_PRESSED;
     
@@ -111,6 +111,56 @@ void key_task_func(void *argument)
     {
         if ( KEY_PRESSED == key_statues )
         {
+            printf("Key maybe pressed...\r\n");
+					
+						osDelay(KEY_DEBOUNCE_MS);
+						key_scan(&key_statues);
+					
+						if ( KEY_PRESSED == key_statues )
+						{
+								printf("Key is pressed...\r\n");
+								if ( pdTRUE == xQueueSendToFront(key_queue,&counter_tick,0))
+								{
+										printf("send successfully\r\n");
+								}
+						}
+        }
+    }
+    if( KEY_OK != ket_ret)
+    {
+        printf("Key_not_Pressed\r\n");
+    }        
+    osDelay(100);
+  }
+}
+
+//******************************** Defines **********************************//
+/*
+void key_task_func(void *argument)
+{
+  key_status_t  			ket_ret       =						 KEY_OK;
+  key_press_status_t 	key_statues		=		KEY_NOT_PRESSED;
+  key_queue = xQueueCreate(10, sizeof( uint32_t ) );
+  uint32_t counter_tick = 0;
+  if (NULL == key_queue )
+  {
+      printf("key_queue created failed \r\n");
+  } 
+  else
+  {
+      printf("key_queue created successfully \r\n");
+  }
+  for(;;)
+  {
+    counter_tick++;
+    //printf("Hellow Key thread\r\n");
+    
+    ket_ret = key_scan(&key_statues);
+    
+    if( KEY_OK == ket_ret)
+    {
+        if ( KEY_PRESSED == key_statues )
+        {
             printf("Key_Pressed\r\n");
             if ( pdTRUE == xQueueSendToFront(key_queue,&counter_tick,0))
             {
@@ -124,7 +174,5 @@ void key_task_func(void *argument)
     }        
     osDelay(100);
   }
-
 }
-
-//******************************** Defines **********************************//
+*/
