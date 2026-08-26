@@ -76,27 +76,28 @@ typedef enum
 
 //******************************** Declaring ********************************//
 /**
- * @brief Instantiates the bsp_led_handler_t target.
+ * @brief Operates LED by specified operation command.
  * 
  * Steps:
- *  1.doing the specific operations
+ *  1.Perform LED ON/OFF/TOGGLE operation according input parameter
  *  
- * @param[in] void 
+ * @param[in] led_operation : Specified led operation, support ON/OFF/TOGGLE.
  * 
- * @return led_handler_status_t : Status of the function.
+ * @return led_status_t : Status of the function.
  * 
  * */
 led_status_t led_on_off(led_operation_t led_operation);
 
 /**
- * @brief led_task_func for thread to run.
+ * @brief FreeRTOS task for led control processing.
  * 
  * Steps:
- *  1.doing the specific operations
+ *  1.Create led message queue on task startup
+ *  2.Block‑wait queue message and execute corresponding led operation
  *  
- * @param[in] void 
+ * @param[in] void *argument : Task input argument, unused.
  * 
- * @return led_handler_status_t : Status of the function.
+ * @return void
  * 
  * */
 void         led_task_func            (void *argument);

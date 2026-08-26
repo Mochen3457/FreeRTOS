@@ -23,6 +23,7 @@
  *****************************************************************************/
 
 #include "bsp_key_driver.h"
+
 //******************************** Defines **********************************//
 
 //*********************Thread_Func **********************//
@@ -39,19 +40,16 @@ QueueHandle_t key_queue;
 //*********************Queue_Handler ********************//
 
 /**
- * @brief Scan key pin to detect whether the key is pressed.
- *
+ * @brief Scan key gpio status with timeout mechanism.
+ * 
  * Steps:
- *  1. Read PA0 key pin repeatedly within maximum loop count.
- *  2. If low?level is detected, set key status and return success.
- *  3. Return timeout status if no key press is detected after loop expires.
- *
- * @param[out] key_value  Pointer for returning key status: KEY_PRESSED / KEY_NOT_PRESSED
- *
- * @return key_status_t  Execution status of this function
- *         - KEY_OK: Key pressed has been detected
- *         - KEY_ERRORTIMEOUT: Timeout, no key press detected
- *
+ *  1.Poll key gpio pin within specified counter cycles
+ *  2.Output key press state via output pointer parameter
+ *  
+ * @param[out] key_value : Pointer for storing key press status result.
+ * 
+ * @return key_status_t : Status of the function.
+ * 
  * */
 key_status_t key_scan(key_press_status_t * key_value)
 {
@@ -60,44 +58,39 @@ key_status_t key_scan(key_press_status_t * key_value)
     key_press_status_t key_status_value = KEY_NOT_PRESSED;
     
     while (counter < 1000){
-        //2.���������PA0)�ĵ�ƽΪ�ͣ���˵�������������ˡ�
-        //2.1  ������������£����Ͷ�Ӧ����Ϣ����
+        //2.Read PA0 pin level to detect key press event
+        //2.1 Key is pressed
         if(HAL_GPIO_ReadPin(Key_GPIO_Port, Key_Pin) == GPIO_PIN_RESET)
         {
             key_status_value = KEY_PRESSED;
             *key_value = key_status_value;
             return KEY_OK;
         }
-        //2.2 �������û�б�����
+        //2.2 Key not pressed, continue polling
         counter++;
     }
     *key_value = key_status_value;
     
-    return KEY_ERRORTIMEOUT;//ʼ��û�а��������£����س�ʱ
+    return KEY_ERRORTIMEOUT;//No key press detected, timeout
 }
 
 /**
- * @brief Key detection task function, responsible for periodic key scan and sending event to message queue.
- *
+ * @brief FreeRTOS task for key scan and message queue transmit.
+ * 
  * Steps:
- *  1. Create a FreeRTOS message queue for transmitting key press events at task startup.
- *  2. Enter infinite loop, execute key scan every 100ms.
- *  3. Call key_scan() to detect key state.
- *  4. If key press is detected, send current counter value to the front of message queue.
- *  5. Print log when key scan function returns timeout error.
- *  6. Block task for 100ms before next scan cycle.
- *
- * @param[in] argument  Task input parameter, unused.
- *
- * @retval None
- *
+ *  1.Create key message queue on task startup
+ *  2.Periodically scan key state and send event to queue when pressed
+ *  
+ * @param[in] void *argument : Task input argument, unused.
+ * 
+ * @return void
+ * 
  * */
 void key_task_func(void *argument)
 {
-    
   key_status_t  			ket_ret       =						 KEY_OK;
   key_press_status_t 	key_statues		=		KEY_NOT_PRESSED;
-  key_queue = xQueueCreate( 10, sizeof( uint32_t ) );
+  key_queue = xQueueCreate(10, sizeof( uint32_t ) );
   uint32_t counter_tick = 0;
   if (NULL == key_queue )
   {

@@ -40,14 +40,14 @@ QueueHandle_t led_queue;
 //*********************Queue_Handler ********************//
 
 /**
- * @brief Instantiates the bsp_led_handler_t target.
+ * @brief Operates LED by specified operation command.
  * 
  * Steps:
- *  1.doing the specific operations
+ *  1.Perform LED ON/OFF/TOGGLE operation according input parameter
  *  
- * @param[in] void 
+ * @param[in] led_operation : Specified led operation, support ON/OFF/TOGGLE.
  * 
- * @return led_handler_status_t : Status of the function.
+ * @return led_status_t : Status of the function.
  * 
  * */
 led_status_t led_on_off(led_operation_t led_operation)
@@ -75,14 +75,15 @@ led_status_t led_on_off(led_operation_t led_operation)
 }
 
 /**
- * @brief key_task_func for thread to run.
+ * @brief FreeRTOS task for led control processing.
  * 
  * Steps:
- *  1.doing the specific operations
+ *  1.Create led message queue on task startup
+ *  2.Block‑wait queue message and execute corresponding led operation
  *  
- * @param[in] void 
+ * @param[in] void *argument : Task input argument, unused.
  * 
- * @return led_handler_status_t : Status of the function.
+ * @return void
  * 
  * */
 void led_task_func(void *argument)
@@ -90,7 +91,7 @@ void led_task_func(void *argument)
     
   led_status_t      	led_ret		=		LED_OK;
   led_operation_t 	led_value		=		LED_ON;
-  led_queue = xQueueCreate( 10, sizeof( led_operation_t ) );
+  led_queue = xQueueCreate(10, sizeof( led_operation_t ) );
   if (NULL == led_queue )
   {
       printf("led_queue created failed \r\n");
@@ -111,14 +112,12 @@ void led_task_func(void *argument)
 		{
 			// pcRxedMessage now points to the struct AMessage variable posted
 			// by vATask.
-            printf("received led_queue value = [%d]" , led_value);
+            printf("received led_queue value = [%d]\r\n" , led_value);
             led_on_off(led_value);
 		}
 	}
-    
     osDelay(100);
   }
-
 }
 
 //******************************** Defines **********************************//

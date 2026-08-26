@@ -75,33 +75,30 @@ typedef enum
 
 //******************************** Declaring ********************************//
 /**
-  * @brief Instantiates the bsp_led_handler_t target.
+ * @brief Scan key gpio status with timeout mechanism.
  * 
  * Steps:
- *  1.doing the specific operations
+ *  1.Poll key gpio pin within specified counter cycles
+ *  2.Output key press state via output pointer parameter
  *  
- * @param[in] void 
+ * @param[out] key_value : Pointer for storing key press status result.
  * 
- * @return led_handler_status_t : Status of the function.
+ * @return key_status_t : Status of the function.
  * 
  * */
 key_status_t key_scan(key_press_status_t * key_value);
 
 /**
- * @brief Key detection task function, responsible for periodic key scan and sending event to message queue.
- *
+ * @brief FreeRTOS task for key scan and message queue transmit.
+ * 
  * Steps:
- *  1. Create a FreeRTOS message queue for transmitting key press events at task startup.
- *  2. Enter infinite loop, execute key scan every 100ms.
- *  3. Call key_scan() to detect key state.
- *  4. If key press is detected, send current counter value to the front of message queue.
- *  5. Print log when key scan function returns timeout error.
- *  6. Block task for 100ms before next scan cycle.
- *
- * @param[in] argument  Task input parameter, unused.
- *
- * @retval None
- *
+ *  1.Create key message queue on task startup
+ *  2.Periodically scan key state and send event to queue when pressed
+ *  
+ * @param[in] void *argument : Task input argument, unused.
+ * 
+ * @return void
+ * 
  * */
 void key_task_func                   (void *argument);
 
