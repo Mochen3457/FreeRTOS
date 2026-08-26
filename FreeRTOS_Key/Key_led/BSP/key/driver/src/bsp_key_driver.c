@@ -6,9 +6,7 @@
  * @file bsp_key_driver.c
  * 
  * @par dependencies 
- * - bsp_key.h
- * - stdio.h
- * - stdint.h
+ * - bsp_key_driver.h
  * 
  * @author Mochen
  * 
@@ -18,7 +16,7 @@
  * 
  * call directly.
  * 
- * @version V1.0 2026-8-25
+ * @version V1.0 2026-8-26
  *
  * @note 1 tab == 4 spaces!
  * 
@@ -62,20 +60,20 @@ key_status_t key_scan(key_press_status_t * key_value)
     key_press_status_t key_status_value = KEY_NOT_PRESSED;
     
     while (counter < 1000){
-        //2.Èç¹û°´¼ü£¨PA0)µÄµçÆ½ÎªµÍ£¬ÔòËµÃ÷°´¼ü±»°´ÏÂÁË¡£
-        //2.1  Èç¹û°´¼ü±»°´ÏÂ£¬Ôò·¢ËÍ¶ÔÓ¦µÄÏûÏ¢¶ÓÁÐ
+        //2.ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½PA0)ï¿½Äµï¿½Æ½Îªï¿½Í£ï¿½ï¿½ï¿½Ëµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ë¡ï¿½
+        //2.1  ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Â£ï¿½ï¿½ï¿½ï¿½Í¶ï¿½Ó¦ï¿½ï¿½ï¿½ï¿½Ï¢ï¿½ï¿½ï¿½ï¿½
         if(HAL_GPIO_ReadPin(Key_GPIO_Port, Key_Pin) == GPIO_PIN_RESET)
         {
             key_status_value = KEY_PRESSED;
             *key_value = key_status_value;
             return KEY_OK;
         }
-        //2.2 Èç¹û°´¼üÃ»ÓÐ±»°´ÏÂ
+        //2.2 ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ã»ï¿½Ð±ï¿½ï¿½ï¿½ï¿½ï¿½
         counter++;
     }
     *key_value = key_status_value;
     
-    return KEY_ERRORTIMEOUT;//Ê¼ÖÕÃ»ÓÐ°´¼ü±»°´ÏÂ£¬·µ»Ø³¬Ê±
+    return KEY_ERRORTIMEOUT;//Ê¼ï¿½ï¿½Ã»ï¿½Ð°ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Â£ï¿½ï¿½ï¿½ï¿½Ø³ï¿½Ê±
 }
 
 /**

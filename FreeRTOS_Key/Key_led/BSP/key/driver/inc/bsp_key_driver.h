@@ -6,6 +6,11 @@
 * @par dependencies
 * - stdio.h
 * - stdint.h
+* - main.h
+* - cmsis_os.h
+* - queue.h
+* - stm32f4xx_hal.h
+* - stm32f4xx_hal_gpio.h
 *
 * @author Mochen
 *
@@ -15,7 +20,7 @@ Processing flow:
 *
 call directly.
 *
-@version V1.0 2026-8-25
+@version V1.0 2026-8-26
 *
 @note 1 tab == 4 spaces! 
 *

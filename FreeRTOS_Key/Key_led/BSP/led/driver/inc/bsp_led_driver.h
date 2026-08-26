@@ -8,16 +8,21 @@
  * @par dependencies 
  * - stdio.h
  * - stdint.h
+ * - main.h
+ * - cmsis_os.h
+ * - queue.h
+ * - stm32f4xx_hal.h
+ * - stm32f4xx_hal_gpio.h
  * 
- * @author Jack | R&D Dept. | EternalChip ¡¢–æ«∂»Î Ω
+ * @author Mochen
  * 
- * @brief Provide the HAL APIs of Key and corresponding opetions.
+ * @brief Provide the HAL APIs of LED and corresponding operations.
  * 
  * Processing flow:
  * 
  * call directly.
  * 
- * @version V1.0 2023-12-03
+ * @version V1.0 2026-8-26
  *
  * @note 1 tab == 4 spaces!
  * 
