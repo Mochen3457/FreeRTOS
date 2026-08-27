@@ -1,5 +1,5 @@
 /******************************************************************************
- * Copyright (C) 2024 EternalChip, Inc.(Gmbh) or its affiliates.
+ * Copyright (C) [2026] Mochen. All Rights Reserved.
  * 
  * All Rights Reserved.
  * 

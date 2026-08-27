@@ -1,5 +1,5 @@
 /******************************************************************************
- * Copyright (C) 2024 EternalChip, Inc.(Gmbh) or its affiliates.
+ * Copyright (C) [2026] Mochen. All Rights Reserved.
  * 
  * All Rights Reserved.
  * 
@@ -88,9 +88,9 @@ led_status_t led_on_off(led_operation_t led_operation)
  * */
 void led_task_func(void *argument)
 {
-    
-  led_status_t      	led_ret		=		LED_OK;
+  led_status_t       led_ret		=		LED_OK;
   led_operation_t 	led_value		=		LED_ON;
+
   led_queue = xQueueCreate(10, sizeof( led_operation_t ) );
   if (NULL == led_queue )
   {
@@ -100,6 +100,7 @@ void led_task_func(void *argument)
   {
       printf("led_queue created successfully \r\n");
   }
+  
   for(;;)
   {
     printf("Hello led thread\r\n");

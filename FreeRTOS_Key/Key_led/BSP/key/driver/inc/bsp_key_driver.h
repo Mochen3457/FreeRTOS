@@ -30,8 +30,6 @@ call directly.
 #define __BSP_KEY_H__
 
 //******************************** Includes *********************************//
-
-
 #include <stdint.h>               // the compiling lib.
 #include <stdio.h>
 
