@@ -1,7 +1,7 @@
 project\freertos.o: ../Core/Src/freertos.c
 project\freertos.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/FreeRTOS.h
-project\freertos.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\stddef.h
-project\freertos.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\stdint.h
+project\freertos.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stddef.h
+project\freertos.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
 project\freertos.o: ../Core/Inc/FreeRTOSConfig.h
 project\freertos.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/projdefs.h
 project\freertos.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/portable.h
@@ -43,6 +43,6 @@ project\freertos.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_uart.h
 project\freertos.o: ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os.h
 project\freertos.o: ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os2.h
 project\freertos.o: ..\BSP\led\driver\inc\bsp_led_driver.h
-project\freertos.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\stdio.h
+project\freertos.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdio.h
 project\freertos.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/queue.h
 project\freertos.o: ..\BSP\key\driver\inc\bsp_key_driver.h

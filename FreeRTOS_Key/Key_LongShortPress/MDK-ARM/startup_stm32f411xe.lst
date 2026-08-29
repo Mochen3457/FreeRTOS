@@ -732,10 +732,10 @@ ARM Macro Assembler    Page 12
               00000000 
 Command Line: --debug --xref --diag_suppress=9931 --cpu=Cortex-M4.fp.sp --apcs=
 interwork --depend=project\startup_stm32f411xe.d -oproject\startup_stm32f411xe.
-o -I../Core/Inc -I.\RTE\_Project -IF:\Singlechip\32\H7\ARM\CMSIS\6.1.0\CMSIS\Co
-re\Include --predefine="__MICROLIB SETA 1" --predefine="__UVISION_VERSION SETA 
-542" --predefine="STM32F411xE SETA 1" --predefine="_RTE_ SETA 1" --list=startup
-_stm32f411xe.lst startup_stm32f411xe.s
+o -I../Core/Inc -I.\RTE\_Project -ID:\Keil5\Arm\Packs\ARM\CMSIS\6.3.0\CMSIS\Cor
+e\Include --predefine="__MICROLIB SETA 1" --predefine="__UVISION_VERSION SETA 5
+43" --predefine="STM32F411xE SETA 1" --predefine="_RTE_ SETA 1" --list=startup_
+stm32f411xe.lst startup_stm32f411xe.s
 
 
 

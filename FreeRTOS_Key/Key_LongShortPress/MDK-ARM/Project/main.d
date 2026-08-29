@@ -7,7 +7,7 @@ project\main.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_def.h
 project\main.o: ../Drivers/CMSIS/Device/ST/STM32F4xx/Include/stm32f4xx.h
 project\main.o: ../Drivers/CMSIS/Device/ST/STM32F4xx/Include/stm32f411xe.h
 project\main.o: ../Drivers/CMSIS/Include/core_cm4.h
-project\main.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\stdint.h
+project\main.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
 project\main.o: ../Drivers/CMSIS/Include/cmsis_version.h
 project\main.o: ../Drivers/CMSIS/Include/cmsis_compiler.h
 project\main.o: ../Drivers/CMSIS/Include/cmsis_armcc.h
@@ -15,7 +15,7 @@ project\main.o: ../Drivers/CMSIS/Include/mpu_armv7.h
 project\main.o: ../Drivers/CMSIS/Device/ST/STM32F4xx/Include/system_stm32f4xx.h
 project\main.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal.h
 project\main.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy/stm32_hal_legacy.h
-project\main.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\stddef.h
+project\main.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stddef.h
 project\main.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_rcc_ex.h
 project\main.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_gpio.h
 project\main.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_gpio_ex.h
@@ -44,7 +44,7 @@ project\main.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/list.h
 project\main.o: ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os2.h
 project\main.o: ../Core/Inc/usart.h
 project\main.o: ../Core/Inc/gpio.h
-project\main.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\stdio.h
+project\main.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdio.h
 project\main.o: ..\BSP\led\driver\inc\bsp_led_driver.h
 project\main.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/queue.h
 project\main.o: ..\BSP\key\driver\inc\bsp_key_driver.h

@@ -1,7 +1,7 @@
 project\bsp_key_driver.o: ..\BSP\key\driver\src\bsp_key_driver.c
 project\bsp_key_driver.o: ..\BSP\key\driver\inc\bsp_key_driver.h
-project\bsp_key_driver.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\stdint.h
-project\bsp_key_driver.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\stdio.h
+project\bsp_key_driver.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
+project\bsp_key_driver.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdio.h
 project\bsp_key_driver.o: ../Core/Inc/main.h
 project\bsp_key_driver.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal.h
 project\bsp_key_driver.o: ../Core/Inc/stm32f4xx_hal_conf.h
@@ -17,7 +17,7 @@ project\bsp_key_driver.o: ../Drivers/CMSIS/Include/mpu_armv7.h
 project\bsp_key_driver.o: ../Drivers/CMSIS/Device/ST/STM32F4xx/Include/system_stm32f4xx.h
 project\bsp_key_driver.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal.h
 project\bsp_key_driver.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy/stm32_hal_legacy.h
-project\bsp_key_driver.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\stddef.h
+project\bsp_key_driver.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stddef.h
 project\bsp_key_driver.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_rcc_ex.h
 project\bsp_key_driver.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_gpio.h
 project\bsp_key_driver.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_gpio_ex.h

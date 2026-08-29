@@ -1,8 +1,8 @@
 project\event_groups.o: ../Middlewares/Third_Party/FreeRTOS/Source/event_groups.c
-project\event_groups.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\stdlib.h
+project\event_groups.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdlib.h
 project\event_groups.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/FreeRTOS.h
-project\event_groups.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\stddef.h
-project\event_groups.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\stdint.h
+project\event_groups.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stddef.h
+project\event_groups.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
 project\event_groups.o: ../Core/Inc/FreeRTOSConfig.h
 project\event_groups.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/projdefs.h
 project\event_groups.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/portable.h

@@ -1,8 +1,8 @@
 project\stream_buffer.o: ../Middlewares/Third_Party/FreeRTOS/Source/stream_buffer.c
-project\stream_buffer.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\stdint.h
-project\stream_buffer.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\string.h
+project\stream_buffer.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
+project\stream_buffer.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\string.h
 project\stream_buffer.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/FreeRTOS.h
-project\stream_buffer.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\stddef.h
+project\stream_buffer.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stddef.h
 project\stream_buffer.o: ../Core/Inc/FreeRTOSConfig.h
 project\stream_buffer.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/projdefs.h
 project\stream_buffer.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/portable.h

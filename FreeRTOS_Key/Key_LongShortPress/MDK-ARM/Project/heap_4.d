@@ -1,8 +1,8 @@
 project\heap_4.o: ../Middlewares/Third_Party/FreeRTOS/Source/portable/MemMang/heap_4.c
-project\heap_4.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\stdlib.h
+project\heap_4.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdlib.h
 project\heap_4.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/FreeRTOS.h
-project\heap_4.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\stddef.h
-project\heap_4.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\stdint.h
+project\heap_4.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stddef.h
+project\heap_4.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
 project\heap_4.o: ../Core/Inc/FreeRTOSConfig.h
 project\heap_4.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/projdefs.h
 project\heap_4.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/portable.h

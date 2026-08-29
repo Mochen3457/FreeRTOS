@@ -1,8 +1,8 @@
 project\cmsis_os2.o: ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os2.c
-project\cmsis_os2.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\string.h
+project\cmsis_os2.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\string.h
 project\cmsis_os2.o: ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os2.h
-project\cmsis_os2.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\stdint.h
-project\cmsis_os2.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\stddef.h
+project\cmsis_os2.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
+project\cmsis_os2.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stddef.h
 project\cmsis_os2.o: ../Drivers/CMSIS/Include/cmsis_compiler.h
 project\cmsis_os2.o: ../Drivers/CMSIS/Include/cmsis_armcc.h
 project\cmsis_os2.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/FreeRTOS.h

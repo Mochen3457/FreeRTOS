@@ -1,8 +1,8 @@
 project\list.o: ../Middlewares/Third_Party/FreeRTOS/Source/list.c
-project\list.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\stdlib.h
+project\list.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdlib.h
 project\list.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/FreeRTOS.h
-project\list.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\stddef.h
-project\list.o: D:\Keil MDK\ARM\ARMCC\Bin\..\include\stdint.h
+project\list.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stddef.h
+project\list.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
 project\list.o: ../Core/Inc/FreeRTOSConfig.h
 project\list.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/projdefs.h
 project\list.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/portable.h
