@@ -341,7 +341,7 @@
               <MiscControls></MiscControls>
               <Define>USE_HAL_DRIVER,STM32F411xE</Define>
               <Undefine></Undefine>
-              <IncludePath>../Core/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy;../Middlewares/Third_Party/FreeRTOS/Source/include;../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2;../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F;../Drivers/CMSIS/Device/ST/STM32F4xx/Include;../Drivers/CMSIS/Include;../BSP/led/driver/inc;../BSP/led/driver/src;../BSP/key_irq/inc;../BSP/key_irq/src</IncludePath>
+              <IncludePath>../Core/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy;../Middlewares/Third_Party/FreeRTOS/Source/include;../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2;../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F;../Drivers/CMSIS/Device/ST/STM32F4xx/Include;../Drivers/CMSIS/Include;../BSP/led/driver/inc;../BSP/led/driver/src;..\BSP\key_irq\driver\inc;..\BSP\key_irq\driver\src</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -593,7 +593,7 @@
             <File>
               <FileName>bsp_key_driver_irq.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\BSP\key_irq\src\bsp_key_driver_irq.c</FilePath>
+              <FilePath>..\BSP\key_irq\driver\src\bsp_key_driver_irq.c</FilePath>
             </File>
           </Files>
         </Group>

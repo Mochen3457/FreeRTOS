@@ -45,4 +45,4 @@ project\bsp_led_driver.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/tas
 project\bsp_led_driver.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/list.h
 project\bsp_led_driver.o: ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os2.h
 project\bsp_led_driver.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/queue.h
-project\bsp_led_driver.o: ../BSP/key_irq/inc/bsp_key_driver_irq.h
+project\bsp_led_driver.o: ..\BSP\key_irq\driver\inc\bsp_key_driver_irq.h

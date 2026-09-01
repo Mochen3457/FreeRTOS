@@ -47,4 +47,4 @@ project\main.o: ../Core/Inc/gpio.h
 project\main.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdio.h
 project\main.o: ../BSP/led/driver/inc/bsp_led_driver.h
 project\main.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/queue.h
-project\main.o: ../BSP/key_irq/inc/bsp_key_driver_irq.h
+project\main.o: ..\BSP\key_irq\driver\inc\bsp_key_driver_irq.h

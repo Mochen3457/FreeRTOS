@@ -1,5 +1,5 @@
-project\bsp_key_driver_irq.o: ..\BSP\key_irq\src\bsp_key_driver_irq.c
-project\bsp_key_driver_irq.o: ../BSP/key_irq/inc/bsp_key_driver_irq.h
+project\bsp_key_driver_irq.o: ..\BSP\key_irq\driver\src\bsp_key_driver_irq.c
+project\bsp_key_driver_irq.o: ..\BSP\key_irq\driver\inc\bsp_key_driver_irq.h
 project\bsp_key_driver_irq.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
 project\bsp_key_driver_irq.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdio.h
 project\bsp_key_driver_irq.o: ../Core/Inc/main.h

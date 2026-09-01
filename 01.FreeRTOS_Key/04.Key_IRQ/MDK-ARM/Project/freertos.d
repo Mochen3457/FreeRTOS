@@ -45,4 +45,4 @@ project\freertos.o: ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cms
 project\freertos.o: ../BSP/led/driver/inc/bsp_led_driver.h
 project\freertos.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdio.h
 project\freertos.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/queue.h
-project\freertos.o: ../BSP/key_irq/inc/bsp_key_driver_irq.h
+project\freertos.o: ..\BSP\key_irq\driver\inc\bsp_key_driver_irq.h
