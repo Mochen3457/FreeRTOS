@@ -22,6 +22,7 @@
 
 /* USER CODE BEGIN 0 */
 #include <stdio.h>
+#include "SEGGER_RTT.h"
 /* USER CODE END 0 */
 
 UART_HandleTypeDef huart1;
@@ -125,6 +126,7 @@ void HAL_UART_MspDeInit(UART_HandleTypeDef* uartHandle)
  PUTCHAR_PROTOTYPE
  {
      HAL_UART_Transmit(&huart1, (uint8_t *)&ch,1,0xFFFF);
+     SEGGER_RTT_PutChar(0, (char)ch);   /* 同步写到 RTT 通道 0 */
      return ch;
  }
  

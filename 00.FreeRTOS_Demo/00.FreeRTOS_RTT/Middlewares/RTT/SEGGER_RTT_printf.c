@@ -458,6 +458,19 @@ int SEGGER_RTT_vprintf(unsigned BufferIndex, const char * sFormat, va_list * pPa
       case '%':
         _StoreChar(&BufferDesc, '%');
         break;
+			case 'f':
+				case 'F':{
+					float fv=(float)va_arg(*pParamList,double);
+					if(fv<0)
+						_StoreChar(&BufferDesc,'-');
+					v=abs((int)fv);
+					_PrintInt(&BufferDesc,v,10u,Precision,FieldWidth,FormatFlags);
+					_StoreChar(&BufferDesc,'.');
+					v=abs((int)(fv*100));
+					v=v%100;
+					_PrintInt(&BufferDesc,v,10u,Precision,FieldWidth,FormatFlags);
+					break;
+				}
       default:
         break;
       }

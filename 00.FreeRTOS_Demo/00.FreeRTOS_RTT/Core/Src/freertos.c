@@ -232,7 +232,17 @@ void rtt_task_func(void *argument)
 {
   for (;;)
   {
-    SEGGER_RTT_printf(0, "Hello World!\n");
+    SEGGER_RTT_SetTerminal(0);
+    SEGGER_RTT_printf(0, RTT_CTRL_TEXT_RED"Hello RTT_0!\n");
+    SEGGER_RTT_SetTerminal(1);
+    SEGGER_RTT_printf(0, RTT_CTRL_TEXT_YELLOW"Hello RTT_1!\n");    
+    SEGGER_RTT_SetTerminal(2);
+    SEGGER_RTT_printf(0, RTT_CTRL_TEXT_BLUE"Hello RTT_2!\n");  
+    
+		SEGGER_RTT_printf(0, "value:%f\r\n",1.1);
+		
+    printf("Hello UART!\r\n");   // 同时验证串口
+
     osDelay(1000);
   }
 }
