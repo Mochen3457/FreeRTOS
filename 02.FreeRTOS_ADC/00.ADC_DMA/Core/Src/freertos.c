@@ -26,7 +26,8 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include <stdlib.h>
-
+#include "queue.h"
+ 
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -44,13 +45,18 @@ uint32_t * buffer2 =NULL;
 
 /* Private macro -------------------------------------------------------------*/
 /* USER CODE BEGIN PM */
-
+#define DMA_ADC_CPLT_INT 0xA1
+#define BUFFER1_READY    0x01
+#define BUFFER2_READY    0x02
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN Variables */
 extern ADC_HandleTypeDef hadc1;
 extern DMA_HandleTypeDef hdma_adc1;
+QueueHandle_t xQueue1 = NULL;
+QueueHandle_t xQueue2 = NULL; 
+uint32_t DMA_point = 0;
 /* USER CODE END Variables */
 /* Definitions for defaultTask */
 osThreadId_t defaultTaskHandle;
@@ -62,6 +68,14 @@ const osThreadAttr_t defaultTask_attributes = {
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
+osThreadId_t adc_output_TaskHandle;
+const osThreadAttr_t adc_output_attributes = {
+  .name = "adcoutputTask",
+  .stack_size = 128 * 4,
+  .priority = (osPriority_t) osPriorityNormal,
+};
+
+void adc_output_Task(void *argument);
 
 /* USER CODE END FunctionPrototypes */
 
@@ -97,8 +111,8 @@ void MX_FREERTOS_Init(void) {
 
   /* Create the thread(s) */
   /* creation of defaultTask */
-  defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
-
+  defaultTaskHandle 		= osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
+	adc_output_TaskHandle = osThreadNew( adc_output_Task, NULL,  &adc_output_attributes);
   /* USER CODE BEGIN RTOS_THREADS */
   /* add threads, ... */
   /* USER CODE END RTOS_THREADS */
@@ -119,6 +133,7 @@ void MX_FREERTOS_Init(void) {
 void StartDefaultTask(void *argument)
 {
   /* USER CODE BEGIN StartDefaultTask */
+	DMA_point = 0; // DMA_point = 0 , Buffer1|| =1, Buffer2
 	buffer1 = (uint32_t *)malloc((sizeof(uint32_t) * BUFFER_SIZE));
 	buffer2 = (uint32_t *)malloc((sizeof(uint32_t) * BUFFER_SIZE));
 	
@@ -140,6 +155,20 @@ void StartDefaultTask(void *argument)
 	
 	printf("Unit Test ADC+DMA\r\n");
 	
+	xQueue1 = xQueueCreate( 10, 4 );
+	if ( NULL == xQueue1)
+	{
+			printf("Queue create failed \r\n");
+			return;
+	}
+	
+	xQueue2 = xQueueCreate( 10, 4 );
+	if ( NULL == xQueue2)
+	{
+			printf("Queue create failed \r\n");
+			return;
+	}
+		
 	HAL_StatusTypeDef ret = HAL_OK;
 	ret = HAL_ADC_Start_DMA(&hadc1, buffer1, BUFFER_SIZE);
 	if ( HAL_OK != ret )
@@ -147,20 +176,71 @@ void StartDefaultTask(void *argument)
 		printf("HAL_ADC call failed \r\n");
   }
 	
+	BaseType_t ret_1 = pdPASS;
+    
+	uint32_t queue_data_2 = 0xff;
+	uint32_t queue2_pattern = BUFFER1_READY;
+	
   /* Infinite loop */
   for(;;)
   {
     printf("hello world \r\n");
 		
-		//printf("buffer1 data = [%d]\r\n", buffer1[0]);
-		
-    osDelay(1000);
+		ret_1 = xQueueReceive( xQueue1, &queue_data_2,portMAX_DELAY);
+    printf("xQueueReceive ret_1 = [%ld] \r\n", ret_1);
+    printf("xQueueReceive data = [%d] \r\n", queue_data_2);
+    if ( 0 == DMA_point)
+    {
+        //printf("buffer1 data = [%d] \r\n", buffer1[0]);
+        
+        queue2_pattern = BUFFER1_READY;
+        ret_1 = xQueueSend( xQueue2, &queue2_pattern, portMAX_DELAY);
+        printf("xQueueSend to xQueue2 ret_1 = [%ld] \r\n", ret_1);
+        
+        HAL_ADC_Start_DMA(&hadc1, buffer2, BUFFER_SIZE);
+        DMA_point = 1;
+    } else {
+        DMA_point = 0;
+        //printf("buffer2 data = [%d] \r\n", buffer2[0]);
+        
+        queue2_pattern = BUFFER2_READY;
+        ret_1 = xQueueSend( xQueue2, &queue2_pattern, portMAX_DELAY);
+        printf("xQueueSend to xQueue2 ret_1 = [%ld] \r\n", ret_1);
+        
+        HAL_ADC_Start_DMA(&hadc1, buffer1, BUFFER_SIZE);
+    }
+    //osDelay(1000);
   }
   /* USER CODE END StartDefaultTask */
 }
 
 /* Private application code --------------------------------------------------*/
 /* USER CODE BEGIN Application */
+void adc_output_Task(void *argument)
+{
+  /* USER CODE BEGIN StartDefaultTask */
+  printf("adc_out_put thread \r\n");
+
+  BaseType_t ret = pdPASS;
+  uint32_t queue2_receive = BUFFER1_READY;
+  /* Infinite loop */
+  for(;;)
+  {
+        ret = xQueueReceive( xQueue2, &queue2_receive,portMAX_DELAY);
+        printf("xQueue2Receive ret_1 = [%ld] \r\n", ret);
+        printf("xQueue2Receive data = [%d] \r\n", queue2_receive);
+        if ( BUFFER1_READY == queue2_receive )
+        {
+            printf("output thread buffer1 data = [%d] \r\n", buffer1[0]);
+        } else {
+            printf("output thread buffer2 data = [%d] \r\n", buffer2[0]);
+        }
+        
+
+  }
+  /* USER CODE END StartDefaultTask */
+}
+
 void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* hadc)
 {
   /* Prevent unused argument(s) compilation warning */
@@ -169,21 +249,21 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* hadc)
             the HAL_ADC_ConvCpltCallback could be implemented in the user file
    */
 
-//    BaseType_t xHigherPriorityTaskWoken;
-//    xHigherPriorityTaskWoken = pdFALSE;
-//    
-//    uint32_t dma_pattern_cplt = DMA_ADC_CPLT_INT;
-//    
-//    BaseType_t ret_1 = pdPASS;
-//    
-//    ret_1 = xQueueSendFromISR( xQueue1, &dma_pattern_cplt, &xHigherPriorityTaskWoken );
-//    
-//    if( xHigherPriorityTaskWoken )
-//	{
-//		taskYIELD ();
-//	}
+	BaseType_t xHigherPriorityTaskWoken;
+	xHigherPriorityTaskWoken = pdFALSE;
+	
+	uint32_t dma_pattern_cplt = DMA_ADC_CPLT_INT;
+	
+	BaseType_t ret_1 = pdPASS;
+	
+	ret_1 = xQueueSendFromISR( xQueue1, &dma_pattern_cplt, &xHigherPriorityTaskWoken );
+	
+	if( xHigherPriorityTaskWoken )
+	{
+		taskYIELD ();
+	}
 
-//    printf("QueueSend ret_1 = [%ld] \r\n", ret_1);
+	printf("QueueSend ret_1 = [%ld] \r\n", ret_1);
 }
 
 void HAL_ADC_ErrorCallback(ADC_HandleTypeDef *hadc)
@@ -193,4 +273,3 @@ void HAL_ADC_ErrorCallback(ADC_HandleTypeDef *hadc)
   printf("ADC transfer error \r\n");
 }
 /* USER CODE END Application */
-
