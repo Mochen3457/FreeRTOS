@@ -27,7 +27,10 @@
 /* USER CODE BEGIN Includes */
 #include <stdlib.h>
 #include "queue.h"
- 
+
+#define LOG_TAG "adc.out"
+#include "elog.h"
+
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -90,7 +93,26 @@ void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
   */
 void MX_FREERTOS_Init(void) {
   /* USER CODE BEGIN Init */
-
+	elog_init();
+	elog_start();
+	
+	elog_set_fmt(ELOG_LVL_INFO,ELOG_FMT_LVL | ELOG_FMT_TAG | ELOG_FMT_FUNC);
+	elog_set_fmt(ELOG_LVL_ERROR,ELOG_FMT_LVL | ELOG_FMT_TAG | ELOG_FMT_FUNC);
+	elog_set_fmt(ELOG_LVL_WARN,ELOG_FMT_LVL | ELOG_FMT_TAG | ELOG_FMT_FUNC);
+	elog_set_fmt(ELOG_LVL_DEBUG,ELOG_FMT_LVL | ELOG_FMT_TAG | ELOG_FMT_FUNC);
+	
+	elog_set_text_color_enabled(true);
+	
+//	elog_i("INFO","This is a info message\r\n");
+//	elog_w("WARN","This is a warning message\r\n");
+//	elog_d("DEBUG","This is a debug message\r\n");
+//	elog_e("ERROR","This is a error message\r\n");
+	
+	log_i("This is a info message\r\n");
+	log_w("This is a warning message\r\n");
+	log_d("This is a debug message\r\n");
+	log_e("This is a error message\r\n");
+	
   /* USER CODE END Init */
 
   /* USER CODE BEGIN RTOS_MUTEX */
@@ -107,14 +129,27 @@ void MX_FREERTOS_Init(void) {
 
   /* USER CODE BEGIN RTOS_QUEUES */
   /* add queues, ... */
+	xQueue1 = xQueueCreate( 10, 4 );
+	if ( NULL == xQueue1)
+	{
+		elog_e("adc.dma", "xQueue1 create failed");
+	}
+
+	xQueue2 = xQueueCreate( 10, 4 );
+	if ( NULL == xQueue2)
+	{
+		elog_e("adc.dma", "xQueue2 create failed");
+	}
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
   /* creation of defaultTask */
   defaultTaskHandle 		= osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
-	adc_output_TaskHandle = osThreadNew( adc_output_Task, NULL,  &adc_output_attributes);
+	
   /* USER CODE BEGIN RTOS_THREADS */
   /* add threads, ... */
+	adc_output_TaskHandle = osThreadNew( adc_output_Task, NULL,  &adc_output_attributes);
+	
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */
@@ -139,41 +174,31 @@ void StartDefaultTask(void *argument)
 	
 	if(NULL == buffer1)
 	{
-		printf("buffer1 malloc failed\r\n");
+		elog_e("adc.dma", "buffer1 malloc failed");
 		return;
 	}
 	if(NULL == buffer2)
 	{
-		printf("buffer2 malloc failed\r\n");
+		elog_e("adc.dma", "buffer2 malloc failed");
 		return;
 	}
 	
-	printf("buffer1,buffer2 malloc sucessfully\r\n");
-	
+	elog_i("adc.dma", "buffer1,buffer2 malloc sucessfully");
+
 	memset(buffer1, 0xff, (sizeof(uint32_t) * BUFFER_SIZE));
 	memset(buffer2, 0xff, (sizeof(uint32_t) * BUFFER_SIZE));
-	
-	printf("Unit Test ADC+DMA\r\n");
-	
-	xQueue1 = xQueueCreate( 10, 4 );
-	if ( NULL == xQueue1)
+
+	if (( NULL == xQueue1 ) || ( NULL == xQueue2 ))
 	{
-			printf("Queue create failed \r\n");
+			elog_e("adc.dma", "queue create failed, task exit");
 			return;
 	}
-	
-	xQueue2 = xQueueCreate( 10, 4 );
-	if ( NULL == xQueue2)
-	{
-			printf("Queue create failed \r\n");
-			return;
-	}
-		
+
 	HAL_StatusTypeDef ret = HAL_OK;
 	ret = HAL_ADC_Start_DMA(&hadc1, buffer1, BUFFER_SIZE);
 	if ( HAL_OK != ret )
   {
-		printf("HAL_ADC call failed \r\n");
+		elog_e("adc.dma", "HAL_ADC_Start_DMA failed, ret = %d", ret);
   }
 	
 	BaseType_t ret_1 = pdPASS;
@@ -184,30 +209,21 @@ void StartDefaultTask(void *argument)
   /* Infinite loop */
   for(;;)
   {
-    printf("hello world \r\n");
-		
 		ret_1 = xQueueReceive( xQueue1, &queue_data_2,portMAX_DELAY);
-    printf("xQueueReceive ret_1 = [%ld] \r\n", ret_1);
-    printf("xQueueReceive data = [%d] \r\n", queue_data_2);
+		
     if ( 0 == DMA_point)
     {
-        //printf("buffer1 data = [%d] \r\n", buffer1[0]);
-        
-        queue2_pattern = BUFFER1_READY;
-        ret_1 = xQueueSend( xQueue2, &queue2_pattern, portMAX_DELAY);
-        printf("xQueueSend to xQueue2 ret_1 = [%ld] \r\n", ret_1);
-        
-        HAL_ADC_Start_DMA(&hadc1, buffer2, BUFFER_SIZE);
-        DMA_point = 1;
+			queue2_pattern = BUFFER1_READY;
+			ret_1 = xQueueSend( xQueue2, &queue2_pattern, portMAX_DELAY);
+
+			HAL_ADC_Start_DMA(&hadc1, buffer2, BUFFER_SIZE);
+			DMA_point = 1;
     } else {
-        DMA_point = 0;
-        //printf("buffer2 data = [%d] \r\n", buffer2[0]);
-        
-        queue2_pattern = BUFFER2_READY;
-        ret_1 = xQueueSend( xQueue2, &queue2_pattern, portMAX_DELAY);
-        printf("xQueueSend to xQueue2 ret_1 = [%ld] \r\n", ret_1);
-        
-        HAL_ADC_Start_DMA(&hadc1, buffer1, BUFFER_SIZE);
+			queue2_pattern = BUFFER2_READY;
+			ret_1 = xQueueSend( xQueue2, &queue2_pattern, portMAX_DELAY);
+
+			HAL_ADC_Start_DMA(&hadc1, buffer1, BUFFER_SIZE);
+			DMA_point = 0;
     }
     //osDelay(1000);
   }
@@ -219,7 +235,13 @@ void StartDefaultTask(void *argument)
 void adc_output_Task(void *argument)
 {
   /* USER CODE BEGIN StartDefaultTask */
-  printf("adc_out_put thread \r\n");
+  elog_i("adc.out", "adc_out_put thread start");
+
+  if ( NULL == xQueue2 )
+  {
+        elog_e("adc.out", "xQueue2 is NULL, task exit");
+        return;
+  }
 
   BaseType_t ret = pdPASS;
   uint32_t queue2_receive = BUFFER1_READY;
@@ -227,16 +249,13 @@ void adc_output_Task(void *argument)
   for(;;)
   {
         ret = xQueueReceive( xQueue2, &queue2_receive,portMAX_DELAY);
-        printf("xQueue2Receive ret_1 = [%ld] \r\n", ret);
-        printf("xQueue2Receive data = [%d] \r\n", queue2_receive);
+
         if ( BUFFER1_READY == queue2_receive )
         {
-            printf("output thread buffer1 data = [%d] \r\n", buffer1[0]);
+            elog_i("adc.out", "buffer1 data = [%u]", (unsigned int)buffer1[0]);
         } else {
-            printf("output thread buffer2 data = [%d] \r\n", buffer2[0]);
+            elog_i("adc.out", "buffer2 data = [%u]", (unsigned int)buffer2[0]);
         }
-        
-
   }
   /* USER CODE END StartDefaultTask */
 }
@@ -262,8 +281,7 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* hadc)
 	{
 		taskYIELD ();
 	}
-
-	printf("QueueSend ret_1 = [%ld] \r\n", ret_1);
+//printf("QueueSend ret_1 = [%ld] \r\n", ret_1);
 }
 
 void HAL_ADC_ErrorCallback(ADC_HandleTypeDef *hadc)
