@@ -44,6 +44,8 @@
 
 uint32_t * buffer1 =NULL;
 uint32_t * buffer2 =NULL;
+//uint16_t buffer1[BUFFER_SIZE] = {};
+//uint16_t buffer2[BUFFER_SIZE] = {};
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -252,9 +254,9 @@ void adc_output_Task(void *argument)
 
         if ( BUFFER1_READY == queue2_receive )
         {
-            elog_i("adc.out", "buffer1 data = [%u]", (unsigned int)buffer1[0]);
+            elog_i("adc.out", "buffer1 data = [%f]", (buffer1[0]/4096)*3.3f);
         } else {
-            elog_i("adc.out", "buffer2 data = [%u]", (unsigned int)buffer2[0]);
+            elog_i("adc.out", "buffer2 data = [%f]", (buffer2[0]/4096)*3.3f);
         }
   }
   /* USER CODE END StartDefaultTask */
