@@ -1,0 +1,9 @@
+project\elog.o: ..\Middlewares\Third_Party\EasyLogger\src\elog.c
+project\elog.o: ../Middlewares/Third_Party/EasyLogger/inc/elog.h
+project\elog.o: ../Middlewares/Third_Party/EasyLogger/inc/elog_cfg.h
+project\elog.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
+project\elog.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stddef.h
+project\elog.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdbool.h
+project\elog.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\string.h
+project\elog.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdarg.h
+project\elog.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdio.h
