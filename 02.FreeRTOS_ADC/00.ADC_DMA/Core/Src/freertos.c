@@ -58,7 +58,6 @@ uint32_t * buffer2 =NULL;
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN Variables */
 extern ADC_HandleTypeDef hadc1;
-extern DMA_HandleTypeDef hdma_adc1;
 QueueHandle_t xQueue1 = NULL;
 QueueHandle_t xQueue2 = NULL; 
 uint32_t DMA_point = 0;
@@ -203,26 +202,24 @@ void StartDefaultTask(void *argument)
 		elog_e("adc.dma", "HAL_ADC_Start_DMA failed, ret = %d", ret);
   }
 	
-	BaseType_t ret_1 = pdPASS;
-    
 	uint32_t queue_data_2 = 0xff;
 	uint32_t queue2_pattern = BUFFER1_READY;
 	
   /* Infinite loop */
   for(;;)
   {
-		ret_1 = xQueueReceive( xQueue1, &queue_data_2,portMAX_DELAY);
+		xQueueReceive( xQueue1, &queue_data_2,portMAX_DELAY);
 		
     if ( 0 == DMA_point)
     {
 			queue2_pattern = BUFFER1_READY;
-			ret_1 = xQueueSend( xQueue2, &queue2_pattern, portMAX_DELAY);
+			xQueueSend( xQueue2, &queue2_pattern, portMAX_DELAY);
 
 			HAL_ADC_Start_DMA(&hadc1, buffer2, BUFFER_SIZE);
 			DMA_point = 1;
     } else {
 			queue2_pattern = BUFFER2_READY;
-			ret_1 = xQueueSend( xQueue2, &queue2_pattern, portMAX_DELAY);
+			xQueueSend( xQueue2, &queue2_pattern, portMAX_DELAY);
 
 			HAL_ADC_Start_DMA(&hadc1, buffer1, BUFFER_SIZE);
 			DMA_point = 0;
@@ -245,12 +242,11 @@ void adc_output_Task(void *argument)
         return;
   }
 
-  BaseType_t ret = pdPASS;
   uint32_t queue2_receive = BUFFER1_READY;
   /* Infinite loop */
   for(;;)
   {
-        ret = xQueueReceive( xQueue2, &queue2_receive,portMAX_DELAY);
+        xQueueReceive( xQueue2, &queue2_receive,portMAX_DELAY);
 
         if ( BUFFER1_READY == queue2_receive )
         {
@@ -275,15 +271,12 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* hadc)
 	
 	uint32_t dma_pattern_cplt = DMA_ADC_CPLT_INT;
 	
-	BaseType_t ret_1 = pdPASS;
-	
-	ret_1 = xQueueSendFromISR( xQueue1, &dma_pattern_cplt, &xHigherPriorityTaskWoken );
+	xQueueSendFromISR( xQueue1, &dma_pattern_cplt, &xHigherPriorityTaskWoken );
 	
 	if( xHigherPriorityTaskWoken )
 	{
 		taskYIELD ();
 	}
-//printf("QueueSend ret_1 = [%ld] \r\n", ret_1);
 }
 
 void HAL_ADC_ErrorCallback(ADC_HandleTypeDef *hadc)
