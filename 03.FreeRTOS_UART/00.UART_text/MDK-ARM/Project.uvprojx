@@ -1398,6 +1398,11 @@
               <FileType>1</FileType>
               <FilePath>..\APP\key_task.c</FilePath>
             </File>
+            <File>
+              <FileName>uart_parse_task.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\APP\uart_parse_task.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>

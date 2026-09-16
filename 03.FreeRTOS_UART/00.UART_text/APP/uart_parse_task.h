@@ -3,9 +3,10 @@
 
 #include <stdint.h>
 
-void Task_uart_rec_AHandle(void *argument);
+int uart_task_init(void);
+void Task_uart_rec_func(void *argument);
 
-uint8_t buffer1[1] = {0};
-uint8_t buffer2[1] = {0};
+extern uint8_t buffer1[1];
+extern uint8_t buffer2[1];
 
 #endif

@@ -3,15 +3,18 @@
 #include "elog.h"
 #include "key_task.h"
 #include "led_task.h"
+#include "uart_parse_task.h"
 
 void elog_app_init(void);
 
 void app_main_init()
 {
-			key_task_init();
-			led_task_init();
-			// SEGGER_RTT_Init();
-			elog_app_init();
+		key_task_init();
+		led_task_init();
+		uart_task_init();
+		
+		// SEGGER_RTT_Init();
+		elog_app_init();
 }
 
 void elog_app_init(void)

@@ -40,6 +40,7 @@
 "project\retarget.o"
 "project\led_task.o"
 "project\key_task.o"
+"project\uart_parse_task.o"
 "project\segger_rtt.o"
 "project\segger_rtt_printf.o"
 "project\elog_port.o"

@@ -1,0 +1,1197 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>01-07 Key_Zero_Copy_MorePress 手写代码汇编</title>
+<link rel="stylesheet" href="template.css">
+
+<style>
+.toc a { text-decoration: none; color: #1c4587; }
+.toc a::after { content: leader(". ") target-counter(attr(href), page); color: #888; }
+.filemeta { font-size: 9.5pt; color: #555; margin: 0.2em 0 0.6em 0; }
+pre.lst { font-size: 8.2pt; line-height: 1.45; }
+</style>
+
+</head><body>
+<div class="cover">
+  <div class="main-title">01-07 Key_Zero_Copy_MorePress</div>
+  <div class="sub-title">手写代码汇编</div>
+  <div class="meta">按键中断 + 零拷贝队列 + 单击/双击/多击检测<br>
+  收录文件：5 个（freertos.c + BSP/APP 手写驱动，不含 CubeMX 生成代码与库文件）<br>
+  日期：2026-09-16<br>
+  工程路径：01.FreeRTOS_Key/07.Key_Zero_Copy_MorePress</div>
+</div>
+<div class="toc"><h1 class="nobreak">文件目录</h1><ol>
+  <li><a href="#f0">Core/Src/freertos.c</a></li>
+  <li><a href="#f1">BSP/key_irq/driver/inc/bsp_key_driver_irq.h</a></li>
+  <li><a href="#f2">BSP/key_irq/driver/src/bsp_key_driver_irq.c</a></li>
+  <li><a href="#f3">BSP/led_irq/driver/inc/bsp_led_driver_irq.h</a></li>
+  <li><a href="#f4">BSP/led_irq/driver/src/bsp_led_driver_irq.c</a></li>
+</ol></div>
+<h1 id="f0">Core/Src/freertos.c</h1>
+<div class="filemeta">共 226 行　│　FreeRTOS 任务/队列/信号量的创建与任务函数实现（手写逻辑在 USER CODE 区段）</div>
+<pre class="lst"><code>   1 │ /* USER CODE BEGIN Header */
+   2 │ /**
+   3 │   ******************************************************************************
+   4 │   * File Name          : freertos.c
+   5 │   * Description        : Code for freertos applications
+   6 │   ******************************************************************************
+   7 │   * @attention
+   8 │   *
+   9 │   * Copyright (c) 2026 STMicroelectronics.
+  10 │   * All rights reserved.
+  11 │   *
+  12 │   * This software is licensed under terms that can be found in the LICENSE file
+  13 │   * in the root directory of this software component.
+  14 │   * If no LICENSE file comes with this software, it is provided AS-IS.
+  15 │   *
+  16 │   ******************************************************************************
+  17 │   */
+  18 │ /* USER CODE END Header */
+  19 │ 
+  20 │ /* Includes ------------------------------------------------------------------*/
+  21 │ #include &quot;FreeRTOS.h&quot;
+  22 │ #include &quot;task.h&quot;
+  23 │ #include &quot;main.h&quot;
+  24 │ #include &quot;cmsis_os.h&quot;
+  25 │ 
+  26 │ /* Private includes ----------------------------------------------------------*/
+  27 │ /* USER CODE BEGIN Includes */
+  28 │ #include &quot;bsp_led_driver_irq.h&quot;
+  29 │ #include &quot;bsp_key_driver_irq.h&quot;
+  30 │ 
+  31 │ /* USER CODE END Includes */
+  32 │ 
+  33 │ /* Private typedef -----------------------------------------------------------*/
+  34 │ /* USER CODE BEGIN PTD */
+  35 │ 
+  36 │ /* USER CODE END PTD */
+  37 │ 
+  38 │ /* Private define ------------------------------------------------------------*/
+  39 │ /* USER CODE BEGIN PD */
+  40 │ 
+  41 │ /* USER CODE END PD */
+  42 │ 
+  43 │ /* Private macro -------------------------------------------------------------*/
+  44 │ /* USER CODE BEGIN PM */
+  45 │ 
+  46 │ /* USER CODE END PM */
+  47 │ 
+  48 │ /* Private variables ---------------------------------------------------------*/
+  49 │ /* USER CODE BEGIN Variables */
+  50 │ 
+  51 │ /* USER CODE END Variables */
+  52 │ /* Definitions for defaultTask */
+  53 │ osThreadId_t defaultTaskHandle;
+  54 │ const osThreadAttr_t defaultTask_attributes = {
+  55 │   .name = &quot;defaultTask&quot;,
+  56 │   .stack_size = 128 * 4,
+  57 │   .priority = (osPriority_t) osPriorityNormal,
+  58 │ };
+  59 │ 
+  60 │ /* Private function prototypes -----------------------------------------------*/
+  61 │ /* USER CODE BEGIN FunctionPrototypes */
+  62 │ 
+  63 │ /* USER CODE END FunctionPrototypes */
+  64 │ 
+  65 │ void StartDefaultTask(void *argument);
+  66 │ 
+  67 │ void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
+  68 │ 
+  69 │ /**
+  70 │   * @brief  FreeRTOS initialization
+  71 │   * @param  None
+  72 │   * @retval None
+  73 │   */
+  74 │ void MX_FREERTOS_Init(void) {
+  75 │   /* USER CODE BEGIN Init */
+  76 │ 
+  77 │   /* USER CODE END Init */
+  78 │ 
+  79 │   /* USER CODE BEGIN RTOS_MUTEX */
+  80 │   /* add mutexes, ... */
+  81 │   /* USER CODE END RTOS_MUTEX */
+  82 │ 
+  83 │   /* USER CODE BEGIN RTOS_SEMAPHORES */
+  84 │   /* add semaphores, ... */
+  85 │   /* USER CODE END RTOS_SEMAPHORES */
+  86 │ 
+  87 │   /* USER CODE BEGIN RTOS_TIMERS */
+  88 │   /* start timers, add new ones, ... */
+  89 │   /* USER CODE END RTOS_TIMERS */
+  90 │ 
+  91 │   /* USER CODE BEGIN RTOS_QUEUES */
+  92 │   /* add queues, ... */
+  93 │   /* USER CODE END RTOS_QUEUES */
+  94 │ 
+  95 │   /* Create the thread(s) */
+  96 │   /* creation of defaultTask */
+  97 │   defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &amp;defaultTask_attributes);
+  98 │ 
+  99 │   /* USER CODE BEGIN RTOS_THREADS */
+ 100 │   /* add threads, ... */
+ 101 │   key_TaskHandle = osThreadNew(key_task_func, NULL, &amp;key_Task_attributes);
+ 102 │   led_TaskHandle = osThreadNew(led_task_func, NULL, &amp;led_Task_attributes);
+ 103 │   /* USER CODE END RTOS_THREADS */
+ 104 │ 
+ 105 │   /* USER CODE BEGIN RTOS_EVENTS */
+ 106 │   /* add events, ... */
+ 107 │   /* USER CODE END RTOS_EVENTS */
+ 108 │ 
+ 109 │ }
+ 110 │ 
+ 111 │ /* USER CODE BEGIN Header_StartDefaultTask */
+ 112 │ /**
+ 113 │   * @brief  Function implementing the defaultTask thread.
+ 114 │   * @param  argument: Not used
+ 115 │   * @retval None
+ 116 │   */
+ 117 │ /* USER CODE END Header_StartDefaultTask */
+ 118 │ void StartDefaultTask(void *argument)
+ 119 │ {
+ 120 │   /* USER CODE BEGIN StartDefaultTask */
+ 121 │ 		/*********************APP Task**********************************************/    
+ 122 │     /**     Variables (in stack)            */
+ 123 │     //led_operation_t    led_ops_event =   LED_INITED_VALUE;
+ 124 │     /**     Variables (in stack)            */
+ 125 │     /* Infinite loop */   
+ 126 │     osDelay(500);
+ 127 │ 	
+ 128 │     key_press_status_t key_result = KEY_SHORT_PRESSED;
+ 129 │     for(;;)
+ 130 │     {
+ 131 │         if ( pdTRUE == xQueueReceive(        key_queue,
+ 132 │                                            &amp;key_result,
+ 133 │                                          portMAX_DELAY) )
+ 134 │         {
+ 135 │             printf( &quot;key_result receive successfully&quot;
+ 136 │                     &quot; at [%d] tick \r\n&quot;, 
+ 137 │                                     HAL_GetTick());
+ 138 │             
+ 139 │             //Send the message to the led
+ 140 │             if( KEY_SINGLE_PRESSED == key_result)
+ 141 │             {
+ 142 │                 led_operation_t led_value          =       LED_BLINK_1_TIMES;
+ 143 │ 
+ 144 │                 if ( NULL == led_queue )
+ 145 │                 {
+ 146 │                     printf( &quot;led_queue not created&quot;
+ 147 │                             &quot; at [%d] tick \r\n&quot;, 
+ 148 │                                           HAL_GetTick());
+ 149 │                 }
+ 150 │                 if ( pdTRUE == xQueueSendToBack(          led_queue,
+ 151 │                                                       &amp;( led_value ),
+ 152 │                                                     ( TickType_t )0))
+ 153 │                 {
+ 154 │                     printf( &quot;led_queue send led_value successfully&quot;
+ 155 │                             &quot; at [%d] tick \r\n&quot;, 
+ 156 │                                           HAL_GetTick());
+ 157 │                 }
+ 158 │             }
+ 159 │             if( KEY_DOUBLE_PRESSED == key_result)
+ 160 │             {
+ 161 │                 led_operation_t led_value          =       LED_BLINK_2_TIMES;
+ 162 │ 
+ 163 │                 if ( NULL == led_queue )
+ 164 │                 {
+ 165 │                     printf( &quot;led_queue not created&quot;
+ 166 │                             &quot; at [%d] tick \r\n&quot;, 
+ 167 │                                           HAL_GetTick());
+ 168 │                 }
+ 169 │                 if ( pdTRUE == xQueueSendToBack(          led_queue,
+ 170 │                                                       &amp;( led_value ),
+ 171 │                                                     ( TickType_t )0))
+ 172 │                 {
+ 173 │                     printf( &quot;led_queue send led_value successfully&quot;
+ 174 │                             &quot; at [%d] tick \r\n&quot;, 
+ 175 │                                           HAL_GetTick());
+ 176 │                 }
+ 177 │             }
+ 178 │             if( KEY_MULTI_PRESSED == key_result)
+ 179 │             {
+ 180 │                 led_operation_t led_value          =       LED_BLINK_3_TIMES;
+ 181 │ 
+ 182 │                 if ( NULL == led_queue )
+ 183 │                 {
+ 184 │                     printf( &quot;led_queue not created&quot;
+ 185 │                             &quot; at [%d] tick \r\n&quot;, 
+ 186 │                                           HAL_GetTick());
+ 187 │                 }
+ 188 │                 if ( pdTRUE == xQueueSendToBack(          led_queue,
+ 189 │                                                       &amp;( led_value ),
+ 190 │                                                     ( TickType_t )0))
+ 191 │                 {
+ 192 │                     printf( &quot;led_queue send led_value successfully&quot;
+ 193 │                             &quot; at [%d] tick \r\n&quot;, 
+ 194 │                                           HAL_GetTick());
+ 195 │                 }
+ 196 │             }
+ 197 │             if( KEY_LONG_PRESSED == key_result)
+ 198 │             {
+ 199 │                 led_operation_t led_value          =       LED_BLINK_5_TIMES;
+ 200 │ 
+ 201 │                 if ( NULL == led_queue )
+ 202 │                 {
+ 203 │                     printf( &quot;led_queue not created&quot;
+ 204 │                             &quot; at [%d] tick \r\n&quot;, 
+ 205 │                                           HAL_GetTick());
+ 206 │                 }
+ 207 │                 if ( pdTRUE == xQueueSendToBack(          led_queue,
+ 208 │                                                       &amp;( led_value ),
+ 209 │                                                     ( TickType_t )0))
+ 210 │                 {
+ 211 │                     printf( &quot;led_queue send led_value successfully&quot;
+ 212 │                             &quot; at [%d] tick \r\n&quot;, 
+ 213 │                                           HAL_GetTick());
+ 214 │                 }
+ 215 │             }
+ 216 │         }
+ 217 │     }
+ 218 │ 		/*********************APP Task**********************************************/    
+ 219 │   /* USER CODE END StartDefaultTask */
+ 220 │ }
+ 221 │ 
+ 222 │ /* Private application code --------------------------------------------------*/
+ 223 │ /* USER CODE BEGIN Application */
+ 224 │ 
+ 225 │ /* USER CODE END Application */
+ 226 │ </code></pre>
+<h1 id="f1">BSP/key_irq/driver/inc/bsp_key_driver_irq.h</h1>
+<div class="filemeta">共 139 行　│　按键中断驱动头文件：类型定义（按键事件/操作枚举）与对外接口声明</div>
+<pre class="lst"><code>   1 │ /******************************************************************************
+   2 │  * Copyright (C) [2026] Mochen. All Rights Reserved.
+   3 │  *
+   4 │  * All Rights Reserved.
+   5 │  *
+   6 │  * @file bsp_key_driver.h
+   7 │  *
+   8 │  * @par dependencies
+   9 │  * - stdio.h
+  10 │  * - stdint.h
+  11 │  * - main.h
+  12 │  * - cmsis_os.h
+  13 │  * - queue.h
+  14 │  * - stm32f4xx_hal.h
+  15 │  * - stm32f4xx_hal_gpio.h
+  16 │  *
+  17 │  * @author Mochen
+  18 │  *
+  19 │  * @brief Public API header for key driver, provides type definitions,
+  20 │  *        global handle declarations and function prototypes for GPIO key,
+  21 │  *        EXTI interrupt and FreeRTOS key_task single/double/multi_click
+  22 │  *        and long_press detection.
+  23 │  *
+  24 │  * Processing flow:
+  25 │  *  1. Define key status, press status, trigger edge and event structure.
+  26 │  *  2. Expose RTOS task handle, task attribute and two queue handles.
+  27 │  *  3. Call key_scan() for raw GPIO key level sampling.
+  28 │  *  4. Launch key_task_func() as FreeRTOS task to process EXTI edge events,
+  29 │  *     accumulate clicks inside the MORE_PRESS_TIME window, resolve
+  30 │  *     single/double/multi_click and long_press, output result via key_queue.
+  31 │  *
+  32 │  * @version V1.1 2026-09-04
+  33 │  *
+  34 │  * @note 1 tab == 4 spaces!
+  35 │  * @note SHORT_PRESS_TIME configures threshold to distinguish short_press and long_press, unit: ms.
+  36 │  * @note MORE_PRESS_TIME configures the multi-click window, unit: ms.
+  37 │  * @note inter_key_queue is internal event queue, key_queue is application_readable result queue.
+  38 │  * @note KEY_CALLBACK macro maps to STM32 EXTI interrupt callback function.
+  39 │  *****************************************************************************/
+  40 │ 
+  41 │ #ifndef __BSP_KEY_IRQ_DRIVER_H__
+  42 │ #define __BSP_KEY_IRQ_DRIVER_H__
+  43 │ 
+  44 │ //******************************** Includes *********************************//
+  45 │ #include &lt;stdint.h&gt;               //  the compiling lib.
+  46 │ #include &lt;stdio.h&gt;
+  47 │ 
+  48 │ #include &quot;main.h&quot;                 //  Core / OS layer
+  49 │ #include &quot;cmsis_os.h&quot;
+  50 │ #include &quot;queue.h&quot;                
+  51 │ 
+  52 │ #include &quot;stm32f4xx_hal.h&quot;        //  specific file for operations
+  53 │ #include &quot;stm32f4xx_hal_gpio.h&quot;
+  54 │ 
+  55 │ //******************************** Includes *********************************//
+  56 │ 
+  57 │ //******************************** Defines **********************************//
+  58 │ 
+  59 │ #define SHORT_PRESS_TIME    (500)              // Specify the short press time
+  60 │ #define MORE_PRESS_TIME     (500)              // Specify the multi-click window time
+  61 │ #define KEY_CALLBACK        void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
+  62 │ 
+  63 │ //*********************Thread_Func **********************//
+  64 │ extern osThreadId_t key_TaskHandle;
+  65 │ extern const osThreadAttr_t key_Task_attributes;
+  66 │ //*********************Thread_Func **********************//
+  67 │ 
+  68 │ //*********************Queue_Handler ********************//
+  69 │ extern QueueHandle_t              key_queue;
+  70 │ extern QueueHandle_t        inter_key_queue;
+  71 │ //*********************Queue_Handler ********************//
+  72 │ 
+  73 │ typedef enum
+  74 │ {
+  75 │   KEY_OK                = 0,           /* Operation completed successfully.  */
+  76 │   KEY_ERROR             = 1,           /* Run-time error without case matched*/
+  77 │   KEY_ERRORTIMEOUT      = 2,           /* Operation failed with timeout      */
+  78 │   KEY_ERRORRESOURCE     = 3,           /* Resource not available.            */
+  79 │   KEY_ERRORPARAMETER    = 4,           /* Parameter error.                   */
+  80 │   KEY_ERRORNOMEMORY     = 5,           /* Out of memory.                     */
+  81 │   KEY_ERRORISR          = 6,           /* Not allowed in ISR context         */
+  82 │   KEY_RESERVED          = 0x7FFFFFFF   /* Reserved                           */
+  83 │ } key_status_t;
+  84 │ 
+  85 │ typedef enum
+  86 │ {
+  87 │   KEY_PRESSED           = 0,           /* Operation completed successfully.  */
+  88 │   KEY_NOT_PRESSED       = 1,           /* Run-time error without case matched*/
+  89 │   KEY_SHORT_PRESSED     = 2,           /* Operation                          */
+  90 │   KEY_LONG_PRESSED      = 3,           /* Operation                          */
+  91 │   KEY_SINGLE_PRESSED    = 4,           /* Single click inside the window     */
+  92 │   KEY_DOUBLE_PRESSED    = 5,           /* Double click inside the window     */
+  93 │   KEY_MULTI_PRESSED     = 6,           /* Three or more clicks in the window */
+  94 │ } key_press_status_t;
+  95 │ 
+  96 │ typedef enum
+  97 │ {
+  98 │   RASING                = 0,           /* Operation completed successfully.  */ 
+  99 │   FAILING               = 1,           /* Operation failed                   */
+ 100 │ } key_trigger_edge_t;
+ 101 │ 
+ 102 │ typedef struct
+ 103 │ {
+ 104 │   key_trigger_edge_t    edge_type;     /* Operation completed successfully.  */
+ 105 │   uint32_t           trigger_tick;     /* Operation completed successfully.  */
+ 106 │ } key_press_event_t;
+ 107 │ 
+ 108 │ //******************************** Defines **********************************//
+ 109 │ 
+ 110 │ //******************************** Declaring ********************************//
+ 111 │ /**
+ 112 │  * @brief Instantiates the bsp_led_handler_t target.
+ 113 │  * 
+ 114 │  * Steps:
+ 115 │  *  1.doing the specific operations
+ 116 │  *  
+ 117 │  * @param[in] void 
+ 118 │  * 
+ 119 │  * @return led_handler_status_t : Status of the function.
+ 120 │  * 
+ 121 │  * */
+ 122 │ key_status_t key_scan      (key_press_status_t * key_value);
+ 123 │ 
+ 124 │ /**
+ 125 │  * @brief key_task_func for thread to run.
+ 126 │  * 
+ 127 │  * Steps:
+ 128 │  *  1.doing the specific operations
+ 129 │  *  
+ 130 │  * @param[in] void 
+ 131 │  * 
+ 132 │  * @return led_handler_status_t : Status of the function.
+ 133 │  * 
+ 134 │  * */
+ 135 │ void         key_task_func                 (void *argument);
+ 136 │ 
+ 137 │ //******************************** Declaring ********************************//
+ 138 │ 
+ 139 │ #endif // End of __BSP_KEY_IRQ_H__</code></pre>
+<h1 id="f2">BSP/key_irq/driver/src/bsp_key_driver_irq.c</h1>
+<div class="filemeta">共 426 行　│　按键中断驱动：EXTI 中断、消抖、按键判定、key 队列与 key 任务</div>
+<pre class="lst"><code>   1 │ /******************************************************************************
+   2 │  * Copyright (C) [2026] Mochen. All Rights Reserved.
+   3 │  *
+   4 │  * All Rights Reserved.
+   5 │  *
+   6 │  * @file bsp_key_driver.c
+   7 │  *
+   8 │  * @par dependencies
+   9 │  * - bsp_key_driver_irq.h
+  10 │  *
+  11 │  * @author Mochen
+  12 │  *
+  13 │  * @brief Provide key hardware scan, short/long/more_press judgement, FreeRTOS key task
+  14 │  *        and GPIO EXTI interrupt callback implementation.
+  15 │  *
+  16 │  * Processing flow:
+  17 │  *  1. GPIO EXTI interrupt triggers, push edge event into internal event queue.
+  18 │  *  2. FreeRTOS key task consumes edge events, filter bounce by tick timestamp.
+  19 │  *  3. Calculate press duration, distinguish short_press / long_press.
+  20 │  *  4. Accumulate short presses inside MORE_PRESS_TIME window, resolve
+  21 │  *     single_click / double_click / multi_click when the window expires.
+  22 │  *  5. Push final key result to outer key queue for application layer consumption.
+  23 │  *
+  24 │  * @version V1.1 2026-09-04
+  25 │  *
+  26 │  * @note 1 tab == 4 spaces!
+  27 │  * @note This driver uses EXTI edge-switch interrupt + task timestamp debounce.
+  28 │  * @note Interrupt callback must use FromISR series FreeRTOS API.
+  29 │  *****************************************************************************/
+  30 │ 
+  31 │ #include &quot;bsp_key_driver_irq.h&quot;
+  32 │ 
+  33 │ //******************************** Defines **********************************//
+  34 │ #define FALING_TYPE 0
+  35 │ #define RASING_TYPE 1
+  36 │ 
+  37 │ osThreadId_t key_TaskHandle;
+  38 │ QueueHandle_t              key_queue = NULL;
+  39 │ QueueHandle_t        inter_key_queue = NULL;
+  40 │ 
+  41 │ static uint32_t irq_type = FALING_TYPE;
+  42 │ 
+  43 │ 
+  44 │ const osThreadAttr_t key_Task_attributes = {
+  45 │   .name = &quot;key_Task&quot;,
+  46 │   .stack_size = 128 * 4,
+  47 │   .priority = (osPriority_t) osPriorityNormal,
+  48 │ };
+  49 │ 
+  50 │ //******************************** Defines **********************************//
+  51 │ /**
+  52 │  * @brief Instantiates the bsp_led_handler_t target.
+  53 │  * 
+  54 │  * Steps:
+  55 │  *  1.doing the specific operations
+  56 │  *  
+  57 │  * @param[in] void 
+  58 │  * 
+  59 │  * @return KEY_OK            : the key has been pressed
+  60 │  *         KEY_ERRORTIMEOUT  : the key has been released
+  61 │  * */
+  62 │ key_status_t key_scan(key_press_status_t * key_value)
+  63 │ {
+  64 │     key_press_status_t key_status_value = KEY_NOT_PRESSED;
+  65 │     
+  66 │     if(HAL_GPIO_ReadPin(Key_GPIO_Port, Key_Pin) == GPIO_PIN_RESET)
+  67 │     {
+  68 │         key_status_value = KEY_PRESSED;
+  69 │         *key_value = key_status_value;
+  70 │         return KEY_OK;
+  71 │     }
+  72 │ 
+  73 │     *key_value = key_status_value;
+  74 │     
+  75 │     return KEY_ERRORTIMEOUT;//No key press detected, timeout
+  76 │ }
+  77 │ 
+  78 │ /**
+  79 │  * @brief key_task_func for thread to run.
+  80 │  * 
+  81 │  * Steps:
+  82 │  *  1.doing the specific operations
+  83 │  *  
+  84 │  * @param[in] void 
+  85 │  * 
+  86 │  * @return led_handler_status_t : Status of the function.
+  87 │  * 
+  88 │  * */
+  89 │ void key_task_func(void *argument)
+  90 │ {
+  91 │     /**     Variables (in task stack)                              **/
+  92 │     uint32_t           event_index         =                        0;
+  93 │     uint32_t           frist_trigger_tick  =                        0;
+  94 │     uint32_t           short_press_time    =         SHORT_PRESS_TIME;
+  95 │     uint32_t           more_press_time     =          MORE_PRESS_TIME;
+  96 │     uint32_t           click_count         =                        0;
+  97 │     uint32_t           release_tick        =                        0;
+  98 │     TickType_t         wait_time           =            portMAX_DELAY;
+  99 │     key_press_event_t  key_press_event     =     
+ 100 │     { 
+ 101 │      .edge_type = RASING,
+ 102 │      .trigger_tick = 0
+ 103 │     };
+ 104 │ 
+ 105 │     key_press_event_t * p_key_press_event = NULL;
+ 106 │     /**     Variables (in task stack)                              **/
+ 107 │ 
+ 108 │     /**     Variables (in OS heap )                                **/
+ 109 │     key_queue       = xQueueCreate( 10, sizeof( key_press_status_t ));
+ 110 │     inter_key_queue = xQueueCreate( 10, sizeof( key_press_event_t * ));
+ 111 │     /**     Variables (in OS heap )                                **/
+ 112 │ 
+ 113 │     // check if the queue has been created successfully
+ 114 │     if (NULL == key_queue     || 
+ 115 │         NULL == inter_key_queue)
+ 116 │     {
+ 117 │         printf(&quot;key_queue created failed \r\n&quot;);
+ 118 │         return;
+ 119 │     } 
+ 120 │     else
+ 121 │     {
+ 122 │         printf(&quot;key_queue created successfully \r\n&quot;);
+ 123 │     }
+ 124 │ 
+ 125 │     for(;;)
+ 126 │     {
+ 127 │         //0. if there are clicks waiting for the next press,
+ 128 │         //   only block for the rest of the more_press window
+ 129 │         if ( click_count &gt; 0 &amp;&amp;
+ 130 │              0           ==    event_index )
+ 131 │         {
+ 132 │             uint32_t passed_time = HAL_GetTick() - release_tick;
+ 133 │ 
+ 134 │             if ( passed_time &lt; more_press_time )
+ 135 │             {
+ 136 │                 wait_time = more_press_time - passed_time;
+ 137 │             }
+ 138 │             else
+ 139 │             {
+ 140 │                 wait_time = 0;
+ 141 │             }
+ 142 │         }
+ 143 │         else
+ 144 │         {
+ 145 │             wait_time = portMAX_DELAY;
+ 146 │         }
+ 147 │ 
+ 148 │         //1. block until there is new data about the key press in the queue
+ 149 │         if( pdTRUE == xQueueReceive(           inter_key_queue,
+ 150 │                                           &amp;( p_key_press_event ), 
+ 151 │ 																							wait_time ) )
+ 152 │         {
+ 153 │ 
+ 154 │             key_press_event.edge_type    =    p_key_press_event-&gt;edge_type;
+ 155 │             key_press_event.trigger_tick = p_key_press_event-&gt;trigger_tick;
+ 156 │ 
+ 157 │             printf(&quot;key_press_event.trigger_tick = [%d]\r\n&quot;,
+ 158 │                                  key_press_event.trigger_tick);
+ 159 │             printf( &quot;inter_key_queue receive key event &quot;
+ 160 │                     &quot; at [%d] tick \r\n&quot;,  HAL_GetTick());
+ 161 │             //1.1 if there is the new data about the key, 
+ 162 │             //then update it in state machine
+ 163 │             if( frist_trigger_tick  == key_press_event.trigger_tick )
+ 164 │             {
+ 165 │                 printf( &quot;equal tick error \r\n&quot;);
+ 166 │                 continue;
+ 167 │             }
+ 168 │ 
+ 169 │             if( RASING  == key_press_event.edge_type &amp;&amp;
+ 170 │                 0       ==                event_index )
+ 171 │             {
+ 172 │                 frist_trigger_tick  = key_press_event.trigger_tick;
+ 173 │                 printf(&quot;key RASING fetched! error!&quot;);
+ 174 │             }
+ 175 │             if( FAILING == key_press_event.edge_type &amp;&amp;
+ 176 │                 0       ==                event_index)
+ 177 │             {
+ 178 │                 printf(&quot;key FAILING fetched! first\r\n&quot;);
+ 179 │                 //chang the index for chaging the state machine
+ 180 │                 event_index += 1;     
+ 181 │ 
+ 182 │                 //Mark the first tick when event coming
+ 183 │                 frist_trigger_tick  = key_press_event.trigger_tick;
+ 184 │             }
+ 185 │             if( RASING  == key_press_event.edge_type &amp;&amp;
+ 186 │                 1       ==                event_index )
+ 187 │             {
+ 188 │                 printf(&quot;key RASING after the falling &quot;);
+ 189 │                 //1.1.1 if the interval in new key event between two key 
+ 190 │                 // is less than 10ms, 
+ 191 │                 if ( key_press_event.trigger_tick - frist_trigger_tick &lt; 10)
+ 192 │                 {
+ 193 │                     // 1.1.1.1 the new key press event is not valid
+ 194 │                     printf( &quot;Invalid key fetched &quot;
+ 195 │                             &quot; at [%d] tick \r\n&quot;,  HAL_GetTick());
+ 196 │                     frist_trigger_tick  = key_press_event.trigger_tick;
+ 197 │                     event_index = 0;
+ 198 │                     continue;
+ 199 │                 }
+ 200 │                 //1.1.2 if the interval in new key event between two key
+ 201 │                 // is more than 10ms, then the key press event is valid 
+ 202 │                 // 1.1.2.1 the new key press event is valid
+ 203 │                 // 1.1.2.1.1 if the interval is less than the short_press time
+ 204 │                 // then it should be short press.
+ 205 │                 if ( (key_press_event.trigger_tick - frist_trigger_tick) \
+ 206 │                                                            &lt; short_press_time )
+ 207 │                 {
+ 208 │                     // 1.1.2.1.1.1 count this click, then wait inside the
+ 209 │                     // more_press window for a possible next press
+ 210 │                     click_count += 1;
+ 211 │ 
+ 212 │                     printf( &quot;key click counted [%d] times&quot;
+ 213 │                             &quot; at [%d] tick \r\n&quot;,
+ 214 │                                      click_count,
+ 215 │                                     HAL_GetTick());
+ 216 │ 
+ 217 │                     frist_trigger_tick  = key_press_event.trigger_tick;
+ 218 │                     release_tick        = key_press_event.trigger_tick;
+ 219 │                     event_index = 0;
+ 220 │ 
+ 221 │                     /* restore the EXTI state machine to falling edge */
+ 222 │                     irq_type = FALING_TYPE;
+ 223 │                     GPIO_InitTypeDef GPIO_InitStruct = {0};
+ 224 │ 
+ 225 │                     GPIO_InitStruct.Pin = Key_Pin;
+ 226 │                     GPIO_InitStruct.Mode = GPIO_MODE_IT_FALLING;
+ 227 │                     GPIO_InitStruct.Pull = GPIO_PULLUP;
+ 228 │                     HAL_GPIO_Init(Key_GPIO_Port, &amp;GPIO_InitStruct);
+ 229 │ 
+ 230 │                     continue;
+ 231 │                 }
+ 232 │                 // 1.1.2.1.2 if the interval is more than the short_press time
+ 233 │                 // then it should be long press.
+ 234 │                 if ( (key_press_event.trigger_tick - frist_trigger_tick) \
+ 235 │                                                            &gt; short_press_time )
+ 236 │                 {
+ 237 │                     // 1.1.2.1.2.1 send the short press message to key_queue
+ 238 │                     key_press_status_t key_result = KEY_LONG_PRESSED;
+ 239 │ 
+ 240 │                     if ( pdTRUE == xQueueSendToBack(         key_queue,
+ 241 │                                                            &amp;key_result,
+ 242 │                                                            0))
+ 243 │                     {
+ 244 │                         printf( &quot;key_result send long press successfully&quot;
+ 245 │                                 &quot; at [%d] tick \r\n&quot;, 
+ 246 │                                                HAL_GetTick());
+ 247 │                         frist_trigger_tick  = key_press_event.trigger_tick;
+ 248 │                         event_index = 0;
+ 249 │ 
+ 250 │                         /* a long press consumes the whole click sequence */
+ 251 │                         click_count = 0;
+ 252 │ 
+ 253 │                         /* restore the EXTI state machine to falling edge */
+ 254 │                         irq_type = FALING_TYPE;
+ 255 │                         GPIO_InitTypeDef GPIO_InitStruct = {0};
+ 256 │ 
+ 257 │                         GPIO_InitStruct.Pin = Key_Pin;
+ 258 │                         GPIO_InitStruct.Mode = GPIO_MODE_IT_FALLING;
+ 259 │                         GPIO_InitStruct.Pull = GPIO_PULLUP;
+ 260 │                         HAL_GPIO_Init(Key_GPIO_Port, &amp;GPIO_InitStruct);
+ 261 │                     }
+ 262 │                     else
+ 263 │                     {
+ 264 │                         printf(&quot;key_result send long press failed&quot; 
+ 265 │                                &quot;at [%d] tick \r\n&quot;, 
+ 266 │                                          HAL_GetTick());
+ 267 │                     }
+ 268 │                     continue;
+ 269 │                 }
+ 270 │             }
+ 271 │         }
+ 272 │         else
+ 273 │         {
+ 274 │             //2. the more_press window expired with no new press,
+ 275 │             //   report the accumulated click count to key_queue
+ 276 │             key_press_status_t key_result = KEY_MULTI_PRESSED;
+ 277 │ 
+ 278 │             if      ( 1 == click_count )
+ 279 │             {
+ 280 │                 key_result = KEY_SINGLE_PRESSED;
+ 281 │             }
+ 282 │             else if ( 2 == click_count )
+ 283 │             {
+ 284 │                 key_result = KEY_DOUBLE_PRESSED;
+ 285 │             }
+ 286 │             else
+ 287 │             {
+ 288 │                 key_result = KEY_MULTI_PRESSED;
+ 289 │             }
+ 290 │ 
+ 291 │             if ( pdTRUE == xQueueSendToBack(         key_queue,
+ 292 │                                                    &amp;key_result,
+ 293 │                                                            0))
+ 294 │             {
+ 295 │                 printf( &quot;key_result send [%d] click(s) successfully&quot;
+ 296 │                         &quot; at [%d] tick \r\n&quot;,
+ 297 │                                        click_count,
+ 298 │                                       HAL_GetTick());
+ 299 │             }
+ 300 │             else
+ 301 │             {
+ 302 │                 printf( &quot;key_result send click failed&quot;
+ 303 │                         &quot; at [%d] tick \r\n&quot;,
+ 304 │                                       HAL_GetTick());
+ 305 │             }
+ 306 │ 
+ 307 │             click_count = 0;
+ 308 │         }
+ 309 │     }
+ 310 │     /* USER CODE END 5 */
+ 311 │ }
+ 312 │ 
+ 313 │ /**
+ 314 │  * @brief key_interuption_callback
+ 315 │  * 
+ 316 │  * Steps:
+ 317 │  *  1.if trigger first time with falling type,\
+ 318 │  *    send the event to the inter_key_queue \
+ 319 │  *    changing the interruption type to Raising
+ 320 │  *  
+ 321 │  *  2.if trigger first time with Raising type,\
+ 322 │  *    send the event to the inter_key_queue \
+ 323 │  *    changing the interruption type back to falling
+ 324 │  *  
+ 325 │  * @param[in] void 
+ 326 │  * 
+ 327 │  * @return void
+ 328 │  * 
+ 329 │  * */
+ 330 │ KEY_CALLBACK 
+ 331 │ {
+ 332 │    /*
+ 333 │     1.if trigger first time with falling type,\
+ 334 │       send the event to the inter_key_queue \
+ 335 │       changing the interruption type to Raising
+ 336 │     */
+ 337 │     BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+ 338 │ 
+ 339 │     static key_press_event_t key_press_event_1 =     /* .data section */
+ 340 │     {
+ 341 │         .edge_type    = FAILING,
+ 342 │         .trigger_tick = 0
+ 343 │     };
+ 344 │     static key_press_event_t key_press_event_2 =     /* .data section */
+ 345 │     {
+ 346 │         .edge_type    = RASING,
+ 347 │         .trigger_tick = 0
+ 348 │     };
+ 349 │ 
+ 350 │     key_press_event_t * p_key_press_event_1 = &amp;key_press_event_1;
+ 351 │     key_press_event_t * p_key_press_event_2 = &amp;key_press_event_2;
+ 352 │ 
+ 353 │     if ( FALING_TYPE == irq_type )
+ 354 │     {
+ 355 │         if ( NULL == inter_key_queue )
+ 356 │         {
+ 357 │             printf( &quot;inter_key_queue not created&quot;
+ 358 │                     &quot; at [%d] tick \r\n&quot;,
+ 359 │                                    HAL_GetTick());
+ 360 │         }
+ 361 │ 
+ 362 │         key_press_event_1.trigger_tick = HAL_GetTick();
+ 363 │         if ( pdTRUE == xQueueSendToBackFromISR(            inter_key_queue,
+ 364 │                                                           &amp;p_key_press_event_1,
+ 365 │                                                     &amp;xHigherPriorityTaskWoken ))
+ 366 │         {
+ 367 │             printf( &quot;key_press_event send FALING_event successfully&quot;
+ 368 │                     &quot; at [%d] tick \r\n&quot;, 
+ 369 │                                    HAL_GetTick());
+ 370 │         }
+ 371 │     /*
+ 372 │     1.1 changing the irq type
+ 373 │     */
+ 374 │         irq_type = RASING_TYPE;
+ 375 │     /*
+ 376 │     1.2 changing the GPIO irq trigger type
+ 377 │     */ 
+ 378 │         GPIO_InitTypeDef GPIO_InitStruct = {0};
+ 379 │             
+ 380 │         GPIO_InitStruct.Pin = Key_Pin;
+ 381 │         GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING;
+ 382 │         GPIO_InitStruct.Pull = GPIO_PULLUP;
+ 383 │         HAL_GPIO_Init(Key_GPIO_Port, &amp;GPIO_InitStruct);
+ 384 │     }
+ 385 │     else if ( RASING_TYPE == irq_type )
+ 386 │     {   
+ 387 │     /*  
+ 388 │     2.if trigger first time with Raising type,\
+ 389 │       send the event to the inter_key_queue \
+ 390 │       changing the interruption type back to falling
+ 391 │     */
+ 392 │         if ( NULL == inter_key_queue )
+ 393 │         {
+ 394 │             printf( &quot;inter_key_queue not created&quot;
+ 395 │                     &quot; at [%d] tick \r\n&quot;,
+ 396 │                                    HAL_GetTick());
+ 397 │         }
+ 398 │ 
+ 399 │         key_press_event_2.trigger_tick = HAL_GetTick();
+ 400 │         if ( pdTRUE == xQueueSendToBackFromISR(              inter_key_queue,
+ 401 │                                                           &amp;p_key_press_event_2, 
+ 402 │                                                      &amp;xHigherPriorityTaskWoken ))
+ 403 │         {
+ 404 │             printf( &quot;key_press_event send RASING_event successfully&quot;
+ 405 │                     &quot; at [%d] tick \r\n&quot;, 
+ 406 │                                    HAL_GetTick());
+ 407 │         }
+ 408 │     /*
+ 409 │     1.1 changing the irq type
+ 410 │     */
+ 411 │         irq_type = FALING_TYPE;
+ 412 │     /*
+ 413 │     1.2 changing the GPIO irq trigger type
+ 414 │     */ 
+ 415 │         GPIO_InitTypeDef GPIO_InitStruct = {0};
+ 416 │             
+ 417 │         GPIO_InitStruct.Pin = Key_Pin;
+ 418 │         GPIO_InitStruct.Mode = GPIO_MODE_IT_FALLING;
+ 419 │         GPIO_InitStruct.Pull = GPIO_PULLUP;
+ 420 │         HAL_GPIO_Init(Key_GPIO_Port, &amp;GPIO_InitStruct);
+ 421 │     }
+ 422 │ 
+ 423 │     /* Yield if the queue send above unblocked a higher priority task */
+ 424 │     portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+ 425 │ }
+ 426 │ </code></pre>
+<h1 id="f3">BSP/led_irq/driver/inc/bsp_led_driver_irq.h</h1>
+<div class="filemeta">共 125 行　│　LED 驱动头文件：LED 操作枚举与对外接口声明</div>
+<pre class="lst"><code>   1 │ /******************************************************************************
+   2 │  * Copyright (C) [2026] Mochen. All Rights Reserved.
+   3 │  * 
+   4 │  * All Rights Reserved.
+   5 │  * 
+   6 │  * @file bsp_led.h
+   7 │  * 
+   8 │  * @par dependencies 
+   9 │  * - stdio.h
+  10 │  * - stdint.h
+  11 │  * - main.h
+  12 │  * - cmsis_os.h
+  13 │  * - queue.h
+  14 │  * - stm32f4xx_hal.h
+  15 │  * - stm32f4xx_hal_gpio.h
+  16 │  * 
+  17 │  * @author Mochen
+  18 │  * 
+  19 │  * @brief Provide the HAL APIs of LED and corresponding operations.
+  20 │  * 
+  21 │  * Processing flow:
+  22 │  * 
+  23 │  * call directly.
+  24 │  * 
+  25 │  * @version V1.0 2026-8-27
+  26 │  *
+  27 │  * @note 1 tab == 4 spaces!
+  28 │  * 
+  29 │  *****************************************************************************/
+  30 │ 
+  31 │ #ifndef __BSP_LED_DRIVER_H__
+  32 │ #define __BSP_LED_DRIVER_H__
+  33 │ 
+  34 │ //******************************** Includes *********************************//
+  35 │ #include &lt;stdint.h&gt;               // the compiling lib.
+  36 │ #include &lt;stdio.h&gt;
+  37 │ #include &quot;main.h&quot;
+  38 │ #include &quot;cmsis_os.h&quot;
+  39 │ #include &quot;queue.h&quot;
+  40 │ 
+  41 │ #include &quot;stm32f4xx_hal.h&quot;
+  42 │ #include &quot;stm32f4xx_hal_gpio.h&quot;
+  43 │ //******************************** Includes *********************************//
+  44 │ 
+  45 │ //******************************** Defines **********************************//
+  46 │ //*********************Thread_Func **********************//
+  47 │ extern osThreadId_t led_TaskHandle;
+  48 │ extern const osThreadAttr_t led_Task_attributes;
+  49 │ //*********************Thread_Func **********************//
+  50 │ 
+  51 │ //*********************Queue_Handler ********************//
+  52 │ extern QueueHandle_t led_queue;
+  53 │ 
+  54 │ //*********************Queue_Handler ********************//
+  55 │ /*  function resturn status          */
+  56 │ typedef enum
+  57 │ {
+  58 │   LED_OK                = 0,           /* Operation completed successfully.  */
+  59 │   LED_ERROR             = 1,           /* Run-time error without case matched*/
+  60 │   LED_ERRORTIMEOUT      = 2,           /* Operation failed with timeout      */
+  61 │   LED_ERRORRESOURCE     = 3,           /* Resource not available.            */
+  62 │   LED_ERRORPARAMETER    = 4,           /* Parameter error.                   */
+  63 │   LED_ERRORNOMEMORY     = 5,           /* Out of memory.                     */
+  64 │   LED_ERRORISR          = 6,           /* Not allowed in ISR context         */
+  65 │   LED_RESERVED          = 0x7FFFFFFF   /* Reserved                           */
+  66 │ } led_status_t;
+  67 │ 
+  68 │ typedef enum
+  69 │ {
+  70 │   LED_ON                = 0,           /* Operation completed successfully.  */
+  71 │   LED_OFF               = 1,           /* Operation completed successfully.  */
+  72 │   LED_TOGGLE            = 2,           /* Operation completed successfully.  */
+  73 │   LED_BLINK_1_TIMES     = 3,           /* Operation completed successfully.  */
+  74 │   LED_BLINK_3_TIMES     = 4,           /* Operation completed successfully.  */
+  75 │   LED_BLINK_10_TIMES    = 5,           /* Operation completed successfully.  */
+  76 │   LED_BLINK_2_TIMES     = 6,           /* Operation completed successfully.  */
+  77 │   LED_BLINK_5_TIMES     = 7,           /* Operation completed successfully.  */
+  78 │   LED_INITED_VALUE      = 0xFF         /* Inited value                    .  */
+  79 │ } led_operation_t;
+  80 │ 
+  81 │ //******************************** Defines **********************************//
+  82 │ 
+  83 │ //******************************** Declaring ********************************//
+  84 │ /**
+  85 │  * @brief Instantiates the bsp_led_handler_t target.
+  86 │  * 
+  87 │  * Steps:
+  88 │  *  1.doing the specific operations
+  89 │  *  
+  90 │  * @param[in] void 
+  91 │  * 
+  92 │  * @return led_handler_status_t : Status of the function.
+  93 │  * 
+  94 │  * */
+  95 │ led_status_t led_on_off(led_operation_t led_operation);
+  96 │ 
+  97 │ /**
+  98 │  * @brief led_task_func for thread to run.
+  99 │  * 
+ 100 │  * Steps:
+ 101 │  *  1.doing the specific operations
+ 102 │  *  
+ 103 │  * @param[in] void 
+ 104 │  * 
+ 105 │  * @return led_handler_status_t : Status of the function.
+ 106 │  * 
+ 107 │  * */
+ 108 │ void         led_task_func                 (void *argument);
+ 109 │ 
+ 110 │ /**
+ 111 │  * @brief led_callback_in_timer2 for timer to run.
+ 112 │  * 
+ 113 │  * Steps:
+ 114 │  *  1.doing the specific operations
+ 115 │  *  
+ 116 │  * @param[in] void 
+ 117 │  * 
+ 118 │  * @return led_handler_status_t : Status of the function.
+ 119 │  * 
+ 120 │  * */
+ 121 │ led_status_t led_callback_in_timer(void);
+ 122 │ 
+ 123 │ //******************************** Declaring ********************************//
+ 124 │ 
+ 125 │ #endif // End of __BSP_LED_H__</code></pre>
+<h1 id="f4">BSP/led_irq/driver/src/bsp_led_driver_irq.c</h1>
+<div class="filemeta">共 242 行　│　LED 驱动：led 队列、led 任务、按指令控制 LED 闪烁</div>
+<pre class="lst"><code>   1 │ /******************************************************************************
+   2 │  * Copyright (C) [2026] Mochen. All Rights Reserved.
+   3 │  * 
+   4 │  * All Rights Reserved.
+   5 │  * 
+   6 │  * @file bsp_led.c
+   7 │  * 
+   8 │  * @par dependencies 
+   9 │  * - bsp_led_driver.h
+  10 │  * 
+  11 │  * @author Mochen
+  12 │  * 
+  13 │  * @brief Provide the HAL APIs of LED and corresponding operations.
+  14 │  * 
+  15 │  * Processing flow:
+  16 │  * 
+  17 │  * call directly.
+  18 │  * 
+  19 │  * @version V1.0 2026-8-27
+  20 │  *
+  21 │  * @note 1 tab == 4 spaces!
+  22 │  * 
+  23 │  *****************************************************************************/
+  24 │ 
+  25 │ #include &quot;bsp_led_driver_irq.h&quot;
+  26 │ #include &quot;bsp_key_driver_irq.h&quot;
+  27 │ 
+  28 │ //******************************** Defines **********************************//
+  29 │ //*********************Global_Var **********************//
+  30 │ static uint32_t g_blink_times = 0; // 1: blink 1, 5?? blink 5
+  31 │ static uint32_t g_blink_order = 0;
+  32 │ //*********************Global_Var **********************//
+  33 │ 
+  34 │ //*********************Thread_Func **********************//
+  35 │ osThreadId_t              led_TaskHandle;
+  36 │ const osThreadAttr_t led_Task_attributes = {
+  37 │   .name = &quot;led_Task&quot;,
+  38 │   .stack_size = 128 * 4,
+  39 │   .priority = (osPriority_t) osPriorityNormal,
+  40 │ };
+  41 │ //*********************Thread_Func **********************//
+  42 │ 
+  43 │ //*********************Queue_Handler ********************//
+  44 │ QueueHandle_t led_queue;
+  45 │ 
+  46 │ //*********************Queue_Handler ********************//
+  47 │ 
+  48 │ /**
+  49 │  * @brief Instantiates the bsp_led_handler_t target.
+  50 │  * 
+  51 │  * Steps:
+  52 │  *  1.doing the specific operations
+  53 │  *  
+  54 │  * @param[in] void 
+  55 │  * 
+  56 │  * @return led_handler_status_t : Status of the function.
+  57 │  * 
+  58 │  * */
+  59 │ led_status_t led_on_off(led_operation_t led_operation)
+  60 │ {
+  61 │     led_status_t ret = LED_OK;
+  62 │     
+  63 │     if ( LED_ON            == led_operation )
+  64 │     {
+  65 │         //1. Make the LED ON
+  66 │         HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, GPIO_PIN_RESET); 
+  67 │     }
+  68 │     
+  69 │     if ( LED_OFF           == led_operation )
+  70 │     {
+  71 │         //1. Make the LED OFF
+  72 │         HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, GPIO_PIN_SET);
+  73 │     }
+  74 │     
+  75 │     if ( LED_TOGGLE        == led_operation )
+  76 │     {
+  77 │         //1. Make the LED toggle
+  78 │         HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+  79 │     }
+  80 │     if ( LED_BLINK_3_TIMES == led_operation )
+  81 │     {
+  82 │         //1. Make the LED blink 3 times
+  83 │         for(int i = 0; i &lt; 6; i++)
+  84 │         {
+  85 │             HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+  86 │             vTaskDelay(300);
+  87 │         }
+  88 │     }
+  89 │ 
+  90 │     return ret;
+  91 │ }
+  92 │ 
+  93 │ /**
+  94 │  * @brief Instantiates the bsp_led_handler_t target.
+  95 │  * 
+  96 │  * Steps:
+  97 │  *  1.doing the specific operations
+  98 │  *  
+  99 │  * @param[in] void 
+ 100 │  * 
+ 101 │  * @return led_handler_status_t : Status of the function.
+ 102 │  * 
+ 103 │  * */
+ 104 │ led_status_t led_on_off_timer_irq(led_operation_t led_operation)
+ 105 │ {
+ 106 │     led_status_t ret = LED_OK;
+ 107 │     
+ 108 │ //    if ( LED_ON            == led_operation )
+ 109 │ //    {
+ 110 │ //        //1. Make the LED ON
+ 111 │ //        HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, GPIO_PIN_RESET); 
+ 112 │ //    }
+ 113 │ //    
+ 114 │ //    if ( LED_OFF           == led_operation )
+ 115 │ //    {
+ 116 │ //        //1. Make the LED OFF
+ 117 │ //        HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, GPIO_PIN_SET);
+ 118 │ //    }
+ 119 │     
+ 120 │ //    if ( LED_TOGGLE        == led_operation )
+ 121 │ //    {
+ 122 │ //        //1. Make the LED toggle
+ 123 │ //        HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+ 124 │ //    }
+ 125 │     if ( LED_BLINK_1_TIMES  == led_operation )
+ 126 │     {
+ 127 │        g_blink_times = 1; // 1: blink 1, 5?? blink 5
+ 128 │        g_blink_order = 0;
+ 129 │     }
+ 130 │     if ( LED_BLINK_2_TIMES  == led_operation )
+ 131 │     {
+ 132 │        g_blink_times = 2; // 1: blink 1, 5?? blink 5
+ 133 │        g_blink_order = 0;
+ 134 │     }
+ 135 │     if ( LED_BLINK_3_TIMES  == led_operation )
+ 136 │     {
+ 137 │        g_blink_times = 3; // 1: blink 1, 5?? blink 5
+ 138 │        g_blink_order = 0;
+ 139 │     }
+ 140 │     if ( LED_BLINK_5_TIMES  == led_operation )
+ 141 │     {
+ 142 │        g_blink_times = 5; // 1: blink 1, 5?? blink 5
+ 143 │        g_blink_order = 0;
+ 144 │     }
+ 145 │     if ( LED_BLINK_10_TIMES == led_operation )
+ 146 │     {
+ 147 │        g_blink_times = 10; // 1: blink 1, 5?? blink 5
+ 148 │        g_blink_order = 0;
+ 149 │     }
+ 150 │ 
+ 151 │     return ret;
+ 152 │ }
+ 153 │ 
+ 154 │ /**
+ 155 │  * @brief key_task_func for thread to run.
+ 156 │  * 
+ 157 │  * Steps:
+ 158 │  *  1.doing the specific operations
+ 159 │  *  
+ 160 │  * @param[in] void 
+ 161 │  * 
+ 162 │  * @return led_handler_status_t : Status of the function.
+ 163 │  * 
+ 164 │  * */
+ 165 │ void led_task_func(void *argument)
+ 166 │ {
+ 167 │     
+ 168 │   led_status_t      led_ret          =          LED_OK;
+ 169 │   led_operation_t led_value          =          LED_ON;
+ 170 │ 
+ 171 │   led_queue = xQueueCreate( 10, sizeof( led_operation_t ) );
+ 172 │   if (NULL == led_queue )
+ 173 │   {
+ 174 │       printf(&quot;led_queue created failed \r\n&quot;);
+ 175 │   } 
+ 176 │   else
+ 177 │   {
+ 178 │       printf(&quot;led_queue created successfully \r\n&quot;);
+ 179 │   }
+ 180 │   for(;;)
+ 181 │   {
+ 182 │     if( led_queue != 0 )
+ 183 │ 		{
+ 184 │ 			// Receive a message on the created queue.  Block indefinitely
+ 185 │ 			// until a message is available.
+ 186 │ 			if( pdTRUE == xQueueReceive(                led_queue, 
+ 187 │ 																								 &amp;( led_value ), 
+ 188 │ 																						 portMAX_DELAY ) )
+ 189 │ 			{
+ 190 │ 				// pcRxedMessage now points to the struct AMessage variable posted
+ 191 │ 				// by vATask.
+ 192 │ 
+ 193 │ 				printf(&quot;received led_queue value = [%d] at time [%d] \r\n &quot; , 
+ 194 │ 																															 led_value,
+ 195 │ 																														HAL_GetTick());
+ 196 │ 
+ 197 │ 				led_ret = led_on_off_timer_irq(led_value);
+ 198 │ 				if ( LED_OK == led_ret )
+ 199 │ 				{
+ 200 │ 						printf(&quot;led_on_off successfully at time [%d] \r\n&quot;, \
+ 201 │ 																													 HAL_GetTick() );
+ 202 │ 				}
+ 203 │ 			}
+ 204 │ 		}    
+ 205 │   }
+ 206 │   /* USER CODE END 5 */
+ 207 │ }
+ 208 │ 
+ 209 │ /**
+ 210 │  * @brief led_callback_in_timer2 for timer to run.
+ 211 │  * 
+ 212 │  * Steps:
+ 213 │  *  1.doing the specific operations
+ 214 │  *  
+ 215 │  * @param[in] void 
+ 216 │  * 
+ 217 │  * @return led_handler_status_t : Status of the function.
+ 218 │  * 
+ 219 │  * */
+ 220 │ led_status_t led_callback_in_timer(void)
+ 221 │ {
+ 222 │     //1.if the g_blink_times is not zero, then start blink
+ 223 │     if (g_blink_times &gt; 0)
+ 224 │     {
+ 225 │         if (g_blink_order % 2 == 0)
+ 226 │         {
+ 227 │             led_on_off(LED_OFF);
+ 228 │         }
+ 229 │         else
+ 230 │         {
+ 231 │             led_on_off(LED_ON);
+ 232 │             g_blink_times--;
+ 233 │         }
+ 234 │         g_blink_order++;
+ 235 │     }
+ 236 │     else
+ 237 │     {
+ 238 │         g_blink_order = 0;
+ 239 │     }
+ 240 │     return LED_OK;
+ 241 │ }
+ 242 │ //******************************** Defines **********************************//</code></pre>
+</body></html>

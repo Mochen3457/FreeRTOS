@@ -1,0 +1,1500 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>02.ADC_DMA_Mutex —— ADC + DMA + 互斥锁 + 多任务协作详解</title>
+<link rel="stylesheet" href="template.css">
+</head>
+<body>
+
+<!-- ==================== 封面 ==================== -->
+<div class="cover">
+  <div class="main-title">FreeRTOS 实战：ADC_DMA_Mutex</div>
+  <div class="sub-title">——ADC + DMA + 互斥锁 + 多任务协作详解</div>
+  <div class="meta">
+    项目路径：02.FreeRTOS_ADC / 02.ADC_DMA_Mutex<br>
+    日期：2026-09-16<br>
+    适用读者：零基础嵌入式学习者<br>
+    配套平台：STM32F411 + FreeRTOS V10.3.1 + EasyLogger + SEGGER RTT
+  </div>
+</div>
+
+<!-- ==================== 目录 ==================== -->
+<div class="toc">
+<h1 class="nobreak">目录</h1>
+<ol>
+  <li>这个项目是干什么的</li>
+  <li>硬件与软件环境</li>
+  <li>预备知识扫盲
+    <ol>
+      <li>ADC 是什么：给单片机装上"温度计"</li>
+      <li>DMA 是什么：不占 CPU 的"专职搬运工"</li>
+      <li>共享资源与竞态：两个任务抢一台"打印机"</li>
+    </ol>
+  </li>
+  <li>代码构成总览</li>
+  <li>逐文件代码详解
+    <ol>
+      <li>main.c：程序的起点</li>
+      <li>freertos.c：app_main_init 在哪里被调用</li>
+      <li>APP/app_main.c：总装配车间 + EasyLogger 初始化</li>
+      <li>APP/key_task.c：按键扫描任务</li>
+      <li>APP/led_task.c：LED 任务</li>
+      <li>APP/adc_and_dma.c：ADC + DMA + 互斥锁（核心）</li>
+      <li>APP/retarget.c：printf 重定向</li>
+      <li>Core/Src/adc.c、dma.c、usart.c、gpio.c：CubeMX 生成的外设配置</li>
+      <li>stm32f4xx_it.c：中断入口与 HAL 回调链</li>
+      <li>FreeRTOSConfig.h：内核配置开关</li>
+    </ol>
+  </li>
+  <li>任务分配与调度</li>
+  <li>任务间同步专题——互斥锁（Mutex）</li>
+  <li>整机运行详细分析</li>
+  <li>知识点清单</li>
+  <li>小白 FAQ</li>
+  <li>动手实验</li>
+  <li>小结与下一步</li>
+</ol>
+</div>
+
+<!-- ==================== 1 这个项目是干什么的 ==================== -->
+<h1>1. 这个项目是干什么的</h1>
+
+<p>一句话概括：<strong>单片机一刻不停地测量 PA1 引脚上的电压，两个任务像流水线工人一样配合——一个负责"生产"数据（驱动 ADC + DMA 采样），一个负责"消费"数据（把采样值打印成日志），两人交接数据时用一把"互斥锁钥匙"防止手忙脚乱；同时，按下板载按键 PA0 可以翻转 LED（PC13），按键消息走的是另一条"队列传送带"。</strong></p>
+
+<p>把它拆成大白话，整个工程同时在做三件事：</p>
+<ul>
+  <li><strong>ADC 采样流水线（本项目的绝对主角）</strong>：PA1 引脚接一个可变化的电压（比如电位器、光敏电阻分压）。ADC 外设把电压变成 0～4095 的数字，DMA 把数字搬进内存里的"双格货架"（两个缓冲槽位）。<code>dma_handler</code> 任务负责不停启动采样、切换货架格子；<code>adc_app</code> 任务负责把格子里的数取出来，用 EasyLogger 打印到电脑上。两个任务交接格子时，用<strong>互斥锁（Mutex）</strong>保证"你不能在我还没读完的时候就把旧数据覆盖掉"。</li>
+  <li><strong>按键 → LED 联动（配角，来自上一个例子的遗产）</strong>：<code>key_reader</code> 任务每 20ms 摸一次 PA0 按键，发现按下或松开就往队列里塞一个消息，顺便 printf 一句 "key down / key up"；<code>led_hander</code> 任务守在队列另一头，收到"按下"就把 PC13 上的 LED 翻转一次。</li>
+  <li><strong>一个摸鱼的默认任务</strong>：CubeMX 自动生成的 <code>defaultTask</code>，每 1ms 醒来一次又立刻睡回去，什么都不干。</li>
+</ul>
+
+<h2>1.1 实验现象（烧录后你能看到什么）</h2>
+<p>本项目有两条输出通道，看到的画面不一样，先看清楚再动手：</p>
+<ul>
+  <li><strong>J-Link RTT Viewer（SEGGER RTT 通道 0）</strong>：这是 EasyLogger 日志的出口。你会看到绿色（DEBUG 级）日志像瀑布一样不停滚动，内容大致是 <code>D/NO_TAG ... buffer 0, adc code is 1723</code>、<code>buffer 1, adc code is 1725</code>……转动电位器，数值会跟着变。因为采样没有加任何延时，日志刷得非常快。</li>
+  <li><strong>串口助手（USART1，PA9/PA10，115200-8-N-1）</strong>：只有按按键时才会出现 <code>key down</code> / <code>key up</code> 两行字。printf 同时也写了一份到 RTT，所以 RTT 里也能看到这两句没有格式的"裸字"。</li>
+  <li><strong>LED</strong>：每按一次 PA0 按键，PC13 的 LED 亮灭翻转一次（BlackPill 板载 LED 低电平点亮）。</li>
+</ul>
+<div class="note">如果你手上没有 J-Link，只能看到串口的 key 信息；ADC 日志全部走 RTT，这一点在第 5 章讲 <code>retarget.c</code> 和 <code>elog_port.c</code> 时会用代码证明。</div>
+
+<h2>1.2 为什么要学这个例子</h2>
+<p>它是前面 <code>00.ADC_DMA</code>（单任务采样）和 <code>01.ADC_DMA_Binary</code>（二值信号量同步）的进阶版：采样架构升级成<strong>双缓冲 + 生产者-消费者模型</strong>，并且第一次引入<strong>互斥锁</strong>这个多任务编程里最重要的工具。看懂这一个文件（<code>APP/adc_and_dma.c</code>，只有 123 行），你就同时掌握了：任务通知、双缓冲、生产者-消费者同步、互斥锁与优先级继承——这四样是 RTOS 面试和实际项目里的高频考点。</p>
+
+<h2>1.3 本教程怎么读</h2>
+<p>全文按"先建立直觉，再看代码，最后串起来"的顺序组织：</p>
+<ul>
+  <li><strong>赶时间</strong>：只看第 4 章（代码总览）+ 第 7 章（互斥锁专题）+ 第 8.2 节（抢锁故事走查），20 分钟抓住灵魂。</li>
+  <li><strong>打基础</strong>：从第 3 章预备知识开始按顺序读，每个代码块都打开工程对照着看，看完第 5 章你就拥有了独立读懂这个工程的能力。</li>
+  <li><strong>动手派</strong>：直接翻到第 11 章动手实验，改代码、看现象，改出问题再回头查第 5~8 章找解释——这是记得最牢的学法。</li>
+  <li>行号约定：文中出现的 <code>:94</code>、<code>:68</code> 这类写法，指对应源文件的第几行，例如 adc_and_dma.c:94 就是 <span class="filename">APP/adc_and_dma.c</span> 第 94 行。</li>
+</ul>
+
+<!-- ==================== 2 硬件与软件环境 ==================== -->
+<h1>2. 硬件与软件环境</h1>
+
+<h2>2.1 硬件</h2>
+<table>
+  <tr><th>项目</th><th>内容</th><th>佐证代码</th></tr>
+  <tr><td>主控芯片</td><td>STM32F411CEU6（Cortex-M4F 内核，BlackPill 核心板常用料号）</td><td>MDK-ARM 工程文件里 <code>&lt;Device&gt;STM32F411CEUx&lt;/Device&gt;</code></td></tr>
+  <tr><td>外部晶振 HSE</td><td>25 MHz</td><td>Project.ioc 中 <code>RCC.HSE_VALUE=25000000</code></td></tr>
+  <tr><td>系统主频</td><td>100 MHz（25 ÷ 12 × 96 ÷ 2 倍频而来）</td><td><code>main.c</code> 的 <code>SystemClock_Config()</code>：PLLM=12、PLLN=96、PLLP=DIV2</td></tr>
+  <tr><td>ADC 输入</td><td>PA1 → ADC1 通道 1</td><td><code>adc.c</code> 中 <code>sConfig.Channel = ADC_CHANNEL_1;</code>，GPIO 注释 <code>PA1 ------&gt; ADC1_IN1</code></td></tr>
+  <tr><td>按键</td><td>PA0（配置了双边沿外部中断，但本例实际用任务轮询）</td><td><code>main.h</code>：<code>#define KEY_Pin GPIO_PIN_0</code>、<code>KEY_GPIO_Port GPIOA</code></td></tr>
+  <tr><td>LED</td><td>PC13（低电平点亮）</td><td><code>main.h</code>：<code>#define LED_Pin GPIO_PIN_13</code>、<code>LED_GPIO_Port GPIOC</code></td></tr>
+  <tr><td>串口</td><td>USART1：PA9(TX) / PA10(RX)，115200-8-N-1</td><td><code>usart.c</code>：<code>BaudRate = 115200</code></td></tr>
+  <tr><td>日志输出</td><td>SEGGER RTT 通道 0（需要 J-Link 调试器）</td><td><code>elog_port.c</code>：<code>SEGGER_RTT_Write(0, log, size);</code></td></tr>
+</table>
+
+<h2>2.2 软件</h2>
+<table>
+  <tr><th>软件/库</th><th>作用</th><th>佐证代码</th></tr>
+  <tr><td>Keil MDK-ARM</td><td>编译、下载、调试 IDE</td><td>工程目录 <code>MDK-ARM/*.uvprojx</code></td></tr>
+  <tr><td>STM32CubeMX</td><td>图形化生成引脚/时钟/外设初始化代码</td><td>各外设文件头注释、<code>Project.ioc</code></td></tr>
+  <tr><td>STM32 HAL 库</td><td>官方外设驱动（HAL_ADC、HAL_DMA、HAL_UART…）</td><td>代码里大量 <code>HAL_xxx</code> 函数调用</td></tr>
+  <tr><td>FreeRTOS V10.3.1</td><td>实时操作系统内核（任务/队列/信号量/互斥锁）</td><td><code>FreeRTOSConfig.h</code> 头注释 "FreeRTOS Kernel V10.3.1"</td></tr>
+  <tr><td>CMSIS-RTOS2 封装层</td><td>把 FreeRTOS API 包了一层标准接口（仅 defaultTask 使用）</td><td><code>freertos.c</code> 中 <code>osThreadNew / osDelay</code>，源码在 <code>Middlewares/.../CMSIS_RTOS_V2/cmsis_os2.c</code></td></tr>
+  <tr><td>EasyLogger</td><td>开源日志库，给日志加级别/颜色/格式</td><td><code>Middlewares/Third_Party/EasyLogger/</code>，<code>app_main.c</code> 引用 <code>elog.h</code></td></tr>
+  <tr><td>SEGGER RTT</td><td>通过 J-Link 调试口高速打印，不占串口</td><td><code>Middlewares/Third_Party/SeggerRTT/</code>，<code>retarget.c</code> 与 <code>elog_port.c</code> 调用</td></tr>
+</table>
+
+<div class="tip">看不懂没关系：CubeMX 负责"生成"，HAL 负责"驱动硬件"，FreeRTOS 负责"管任务"，EasyLogger 负责"漂亮地打印"，RTT 负责"把打印内容送到电脑"。本教程后面每一层都会拆开讲。</div>
+
+<!-- ==================== 3 预备知识扫盲 ==================== -->
+<h1>3. 预备知识扫盲</h1>
+
+<h2>3.1 ADC 是什么：给单片机装上"温度计"</h2>
+<p><strong>大白话</strong>：单片机的引脚只能直接认识"高电平/低电平"两种状态，就像一个人只听得懂"是"和"否"。可现实世界里的电压是连续变化的——电位器拧到一半是 1.65V，光敏电阻晚上是 0.3V……ADC（Analog-to-Digital Converter，模数转换器）就是单片机体内的"温度计"：你给它一个 0～3.3V 的电压，它还你一个数字。</p>
+<p><strong>准确定义</strong>：ADC 把模拟电压按比例量化成数字。本项目配置为 <strong>12 位分辨率</strong>（<code>adc.c</code> 中 <code>ADC_RESOLUTION_12B</code>），意思是把 0～3.3V 平均切成 2<sup>12</sup> = 4096 份：读到 0 就是 0V，读到 4095 就是 3.3V，读到 1723 大约就是 1723 ÷ 4095 × 3.3 ≈ 1.39V。</p>
+<p>ADC 还有几个常用模式，本项目的选择是：</p>
+<ul>
+  <li><strong>单次转换 vs 连续转换</strong>：单次 = 按一下快门拍一张照片；连续 = 一直录像。本项目 <code>ContinuousConvMode = DISABLE</code>，即单次模式，每想采一次就"按一次快门"（软件触发）。</li>
+  <li><strong>扫描模式</strong>：多个通道轮流采。本项目只采 1 个通道，<code>ScanConvMode = DISABLE</code>。</li>
+</ul>
+
+<h2>3.2 DMA 是什么：不占 CPU 的"专职搬运工"</h2>
+<p><strong>大白话</strong>：ADC 每采完一个数，就放在自己的"传达室窗口"（数据寄存器 DR）里，如果 CPU 不去取，下一个数来了就把旧的顶掉了。让 CPU 亲自守窗口太浪费——它还要跑任务、打日志呢。于是芯片里配了一个<strong>专职搬运工 DMA（Direct Memory Access，直接存储器访问）</strong>：你提前告诉它"从 ADC 窗口搬到内存数组 pdata 里，搬 1 个"，它就自己搬，搬完按一下门铃（触发中断）通知你，全程不占用 CPU。</p>
+<p><strong>准确定义</strong>：DMA 控制器在外设与内存（或内存与内存）之间直接搬运数据，无需 CPU 逐字节参与；传输完成、传输到一半时可选触发中断。</p>
+<ul>
+  <li><strong>普通模式（Normal）</strong>：搬完指定个数就停工，想再搬要重新下单。本项目 <code>dma.c/adc.c</code> 里 <code>hdma_adc1.Init.Mode = DMA_NORMAL</code>，每次只搬 1 个数据，由 <code>dma_handler</code> 任务负责"用完再下单"。</li>
+  <li><strong>循环模式（Circular）</strong>：搬完自动从头再来，适合连续采集。本项目没用，但很多 ADC 例程用它。</li>
+  <li><strong>半满/全满中断</strong>：搬一个数组时，搬到一半（半满）和搬完（全满）各可以敲一次门铃，常用于"前半数组给程序处理、后半数组继续填"的乒乓缓冲。本项目每次只搬 1 个数据，只有"搬完"这一次门铃，对应回调函数 <code>HAL_ADC_ConvCpltCallback</code>。</li>
+</ul>
+<div class="note">本项目虽然没有用循环模式，但它用<strong>软件手段实现了类似乒乓的双缓冲</strong>：内存里开两个格子 pdata[0]、pdata[1]，DMA 往 0 号格搬的时候，程序处理 1 号格，交替进行。这是第 5.6 节的重头戏。</div>
+
+<h2>3.3 共享资源与竞态：两个任务抢一台"打印机"</h2>
+<p><strong>大白话——共享资源</strong>：公司里只有一台打印机，全组人都能用，这台打印机就是"共享资源"。单片机里，串口、一块内存缓冲区、一个全局变量，凡是<strong>多个任务都能碰的东西</strong>，都是共享资源。</p>
+<p><strong>大白话——竞态（Race Condition）</strong>：张三打印"我爱中国"，李四同时打印"今天天气好"。如果打印机没有排队制度，张三打到一半被李四抢走，纸上就会变成"<code>我爱今中天天气国好</code>"——两个人的字搅在一起，谁也看不懂。程序里这种"多个任务不按规矩同时操作共享资源，结果看运气"的情况，就叫竞态。</p>
+<p><strong>准确定义</strong>：竞态是指程序的正确性依赖于多个任务（或中断）执行时序的偶然性；被竞争的代码段叫<strong>临界区（Critical Section）</strong>，必须保证同一时刻只有一个执行者在里面。</p>
+<p>本项目里的共享资源是 <strong>ADC 双缓冲 pdata[0]/pdata[1]</strong>：<code>dma_handler</code> 负责往里写新采样值，<code>adc_app</code> 负责读出来打印。如果没有规矩，可能出现"<code>adc_app</code> 刚把值读了一半，DMA 就把新值盖上去"，打印出一个"四不像"的数。解决办法就是第 7 章的主角——<strong>互斥锁</strong>。</p>
+
+<h2>3.4 中断与 NVIC 扫盲</h2>
+<p><strong>大白话——中断</strong>：你在烧水（主程序），水开了壶盖会"呜呜"响（硬件事件），你放下手里的活儿去关火（中断服务函数 ISR），回来接着干。中断就是硬件主动"拍 CPU 肩膀"的机制：不用 CPU 一遍遍去问"好了没"，硬件出事了直接打断 CPU，CPU 跳到固定的处理函数，处理完回到被打断的地方继续。</p>
+<p><strong>大白话——NVIC 与中断优先级</strong>：如果"水开了"和"电话响了"同时拍你，先理谁？NVIC（嵌套向量中断控制器）就是 Cortex-M 内核里的"总机+排班表"：每个中断都有一个优先级，<strong>数字越小越紧急</strong>（和 FreeRTOS 任务优先级方向相反！），高紧急度的中断甚至可以打断正在执行的低紧急度中断（嵌套）。</p>
+<p>本项目用到的中断：</p>
+<table>
+  <tr><th>中断</th><th>优先级数值</th><th>干什么</th></tr>
+  <tr><td>DMA2_Stream0_IRQn</td><td>5</td><td>ADC 数据搬完 → 唤醒 dma_handler</td></tr>
+  <tr><td>EXTI0_IRQn</td><td>5</td><td>PA0 按键沿（生效代码未用，空转）</td></tr>
+  <tr><td>TIM1_UP_TIM10_IRQn</td><td>CubeMX 默认</td><td>HAL 心跳，1ms 一次</td></tr>
+  <tr><td>SysTick / PendSV / SVC</td><td>15（最低）</td><td>FreeRTOS 内核自用：节拍与任务切换</td></tr>
+</table>
+<div class="warn">铁律再强调一遍：<strong>中断服务函数里只能调用名字带 FromISR 后缀的 FreeRTOS API</strong>（如 xTaskNotifyFromISR），而且只有中断优先级数值 ≥ configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY（本工程=5）的中断才允许调用。本项目两个外设中断都设成 5，正是为了合规。</div>
+
+<h2>3.5 什么是任务（线程）：一个人掰成几个人用</h2>
+<p><strong>大白话</strong>：任务就是一段"有自己独立工作循环"的小程序，每个任务都像独占 CPU 一样写自己的 <code>while(1)</code>。没有操作系统时，单片机只有一个大 <code>while(1)</code>，所有事情排成一队轮流做，一件事卡住，全部卡住——这就像一个人既要烧水又要看孩子还要回微信，只能手忙脚乱地轮着来。有了 FreeRTOS，你可以把"量电压""看按键""闪 LED"写成几个独立的任务，<strong>调度器</strong>（操作系统里的"班主任"）在背后以极快的速度在它们之间切换（本项目每 1ms 有一次切换机会），看起来就像好几件事同时进行。</p>
+<p><strong>准确定义</strong>：任务（Task，也叫线程 Thread）是 FreeRTOS 调度的最小单位，每个任务有自己独立的栈（存放局部变量和函数调用现场）和优先级；调度器保证<strong>任何时刻，处于"就绪态"的任务中优先级最高的那个在运行</strong>。</p>
+<p>本项目一共创建了 5 个用户任务：defaultTask（空转占位）、key_reader（看按键）、led_hander（管 LED）、dma_handler（ADC 生产工）、adc_app（ADC 消费工），外加内核自动创建的 IDLE 任务和定时器服务任务。第 6 章有完整清单。</p>
+
+<h2>3.6 什么是阻塞（Block）：会睡觉的任务才是好任务</h2>
+<p><strong>大白话</strong>：任务等某个条件（等延时到点、等队列消息、等通知、等锁）时，可以主动"睡觉"，把 CPU 让出来给别人用；条件满足了，操作系统再把它叫醒。<strong>睡觉期间这个任务一个 CPU 周期都不消耗。</strong>这种状态就叫"阻塞态"。</p>
+<p>对比一下两种"等"法：</p>
+<ul>
+  <li><strong>傻等（忙等待）</strong>：<code>while(按键没按下);</code>——CPU 疯狂空转查询，100% 占用，其他任务全被拖死。裸机编程常见，RTOS 里是大忌。</li>
+  <li><strong>阻塞等</strong>：<code>xQueueReceive(key_queue, ..., portMAX_DELAY);</code>——"没消息我就睡，消息来了叫我"。CPU 利用率瞬间降下来，省电又高效。</li>
+</ul>
+<p>本项目里 <code>led_hander</code> 没按键时就在 <code>xQueueReceive</code> 上睡大觉，<code>adc_app</code> 没数据时就在 <code>xTaskNotifyWait</code> 上睡大觉，<code>dma_handler</code> 等 DMA 搬完也在睡觉——整个系统看似忙得不可开交，其实 CPU 大部分时间在休息，这就是 RTOS 程序"看着忙、实际闲"的秘密。</p>
+
+<h2>3.7 什么是堆与栈：两块内存各管各的</h2>
+<p><strong>大白话</strong>：</p>
+<ul>
+  <li><strong>栈（Stack）</strong>：每个任务私有的"草稿纸"，函数调用、局部变量都记在上面，用完自动作废。任务创建时要指定栈大小（本项目任务都是 0x200 字 = 2KB）。栈不够会"栈溢出"——程序莫名其妙跑飞，是新手最常踩的坑。</li>
+  <li><strong>堆（Heap）</strong>：大家公用的"仓库"，程序运行中想要多少就临时申请多少（malloc / xTaskCreate 的动态内存都从堆里来），用完要归还。FreeRTOS 的堆在 <span class="filename">FreeRTOSConfig.h</span> 里定为 15KB（<code>configTOTAL_HEAP_SIZE = 15360</code>），本项目的互斥锁、adc/dma 两个任务的栈和控制块都从这 15KB 里分。</li>
+</ul>
+<div class="note">本项目故意"静态创建"和"动态创建"两种风格混用：key/led 任务和按键队列用静态创建（内存是全局数组，编译时就摆好），adc/dma 任务和互斥锁用动态创建（运行时从堆申请）。第 6 章任务清单表里有对照。</div>
+
+<!-- ==================== 4 代码构成总览 ==================== -->
+<h1>4. 代码构成总览</h1>
+
+<h2>4.1 用户代码文件树</h2>
+<span class="codefile">02.FreeRTOS_ADC/02.ADC_DMA_Mutex（仅列出要讲的文件）</span>
+<pre><code>02.ADC_DMA_Mutex/
+├── Core/
+│   ├── Inc/
+│   │   ├── main.h                  LED/KEY 引脚宏定义
+│   │   └── FreeRTOSConfig.h        FreeRTOS 内核配置（开关大全）
+│   └── Src/
+│       ├── main.c                  程序入口 main()、时钟配置
+│       ├── freertos.c              MX_FREERTOS_Init()、defaultTask
+│       ├── adc.c                   ADC1 + 配套 DMA 初始化
+│       ├── dma.c                   DMA2 时钟与中断使能
+│       ├── usart.c                 USART1 串口初始化
+│       ├── gpio.c                  LED(PC13) / KEY(PA0) 引脚初始化
+│       └── stm32f4xx_it.c          中断服务函数（ISR）
+├── APP/
+│   ├── app_main.c / app_main.h     应用层总初始化 + EasyLogger 配置
+│   ├── key_task.c / key_task.h     按键扫描任务 + 消息队列
+│   ├── led_task.c / led_task.h     LED 任务（等队列、翻转灯）
+│   ├── adc_and_dma.c / adc_and_dma.h  ADC+DMA 双缓冲任务 + 互斥锁【核心】
+│   └── retarget.c                  printf 重定向到串口 + RTT
+└── Middlewares/Third_Party/
+    ├── FreeRTOS/                   FreeRTOS V10.3.1 内核源码
+    ├── EasyLogger/                 日志库（含 port/elog_port.c 移植文件）
+    └── SeggerRTT/                  SEGGER RTT 源码</code></pre>
+
+<h2>4.2 每个文件一句话职责</h2>
+<table>
+  <tr><th>文件</th><th>一句话职责</th></tr>
+  <tr><td><span class="filename">Core/Src/main.c</span></td><td>程序总入口：初始化 HAL、时钟、外设，然后启动 FreeRTOS 调度器。</td></tr>
+  <tr><td><span class="filename">Core/Src/freertos.c</span></td><td>CubeMX 的 FreeRTOS 装配处：先调用 <code>app_main_init()</code>，再创建 defaultTask。</td></tr>
+  <tr><td><span class="filename">Core/Src/adc.c</span></td><td>配置 ADC1（12 位、通道 1、单次转换）和它专用的 DMA 通道。</td></tr>
+  <tr><td><span class="filename">Core/Src/dma.c</span></td><td>打开 DMA2 时钟，使能 DMA2 Stream0 中断（优先级 5）。</td></tr>
+  <tr><td><span class="filename">Core/Src/usart.c</span></td><td>配置 USART1（115200-8-N-1）及 PA9/PA10 复用引脚。</td></tr>
+  <tr><td><span class="filename">Core/Src/gpio.c</span></td><td>配置 LED(PC13) 为推挽输出、KEY(PA0) 为双边沿中断输入。</td></tr>
+  <tr><td><span class="filename">Core/Src/stm32f4xx_it.c</span></td><td>各中断入口：EXTI0、TIM1（HAL 心跳）、DMA2 Stream0（ADC 数据搬完）。</td></tr>
+  <tr><td><span class="filename">Core/Inc/main.h</span></td><td>用宏给引脚起名字：LED_Pin=PC13、KEY_Pin=PA0。</td></tr>
+  <tr><td><span class="filename">Core/Inc/FreeRTOSConfig.h</span></td><td>FreeRTOS 的"总开关面板"：开互斥锁、定 Tick 频率、定堆大小……</td></tr>
+  <tr><td><span class="filename">APP/app_main.c</span></td><td>应用层"总装配"：依次初始化按键、LED、EasyLogger、ADC 四大模块。</td></tr>
+  <tr><td><span class="filename">APP/key_task.c</span></td><td>创建按键队列和 key_reader 任务：20ms 轮询消抖，状态变化发队列。</td></tr>
+  <tr><td><span class="filename">APP/led_task.c</span></td><td>创建 led_hander 任务：死等队列消息，收到"按下"就翻转 LED。</td></tr>
+  <tr><td><span class="filename">APP/adc_and_dma.c</span></td><td>【核心】创建互斥锁和 dma_handler / adc_app 两个任务，跑双缓冲生产者-消费者流水线。</td></tr>
+  <tr><td><span class="filename">APP/retarget.c</span></td><td>接管 fputc，让 printf 同时输出到 USART1 和 RTT。</td></tr>
+  <tr><td><span class="filename">Middlewares/.../elog_port.c</span></td><td>EasyLogger 移植层：日志最终经 SEGGER_RTT_Write 输出到 RTT 通道 0。</td></tr>
+</table>
+
+<h2>4.3 系统总体架构图</h2>
+<p>先看一张"楼层图"：越往上越接近你的业务逻辑，越往下越接近硬件。你的代码主要写在 APP 层；EasyLogger/RTT 是打印工具；FreeRTOS 是任务管家；HAL/驱动层是 CubeMX 生成的硬件操作手册。</p>
+<div class="figure">
+<svg width="680" height="400" viewBox="0 0 680 400" xmlns="http://www.w3.org/2000/svg" font-family="WenQuanYi Zen Hei">
+  <defs>
+    <marker id="arr1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0,0 L8,4 L0,8 Z" fill="#0b5394"/>
+    </marker>
+  </defs>
+  <!-- APP 层 -->
+  <rect x="20" y="20" width="640" height="96" rx="8" fill="#e8f0fe" stroke="#0b5394"/>
+  <text x="36" y="42" font-size="13" fill="#0b5394" font-weight="bold">APP 应用层（你写的代码）</text>
+  <rect x="40" y="56" width="135" height="46" rx="5" fill="#ffffff" stroke="#0b5394"/>
+  <text x="107" y="76" font-size="11" text-anchor="middle" fill="#222">key_task.c</text>
+  <text x="107" y="92" font-size="11" text-anchor="middle" fill="#666">按键扫描+发队列</text>
+  <rect x="190" y="56" width="135" height="46" rx="5" fill="#ffffff" stroke="#0b5394"/>
+  <text x="257" y="76" font-size="11" text-anchor="middle" fill="#222">led_task.c</text>
+  <text x="257" y="92" font-size="11" text-anchor="middle" fill="#666">等队列+翻转LED</text>
+  <rect x="340" y="56" width="150" height="46" rx="5" fill="#ffffff" stroke="#0b5394"/>
+  <text x="415" y="76" font-size="11" text-anchor="middle" fill="#222">adc_and_dma.c</text>
+  <text x="415" y="92" font-size="11" text-anchor="middle" fill="#666">双缓冲+互斥锁(核心)</text>
+  <rect x="505" y="56" width="135" height="46" rx="5" fill="#ffffff" stroke="#0b5394"/>
+  <text x="572" y="76" font-size="11" text-anchor="middle" fill="#222">app_main.c</text>
+  <text x="572" y="92" font-size="11" text-anchor="middle" fill="#666">总初始化/elog配置</text>
+  <!-- 日志层 -->
+  <rect x="20" y="132" width="640" height="56" rx="8" fill="#f3e8fd" stroke="#8430ce"/>
+  <text x="36" y="154" font-size="13" fill="#8430ce" font-weight="bold">日志与输出</text>
+  <rect x="40" y="160" width="180" height="22" rx="4" fill="#fff" stroke="#8430ce"/>
+  <text x="130" y="175" font-size="11" text-anchor="middle" fill="#222">EasyLogger（级别/格式/颜色）</text>
+  <rect x="240" y="160" width="180" height="22" rx="4" fill="#fff" stroke="#8430ce"/>
+  <text x="330" y="175" font-size="11" text-anchor="middle" fill="#222">SEGGER RTT（J-Link 输出）</text>
+  <rect x="440" y="160" width="180" height="22" rx="4" fill="#fff" stroke="#8430ce"/>
+  <text x="530" y="175" font-size="11" text-anchor="middle" fill="#222">retarget.c（printf→串口）</text>
+  <!-- FreeRTOS 层 -->
+  <rect x="20" y="204" width="640" height="56" rx="8" fill="#e6f4ea" stroke="#188038"/>
+  <text x="36" y="226" font-size="13" fill="#188038" font-weight="bold">FreeRTOS 内核 V10.3.1（任务管家）</text>
+  <rect x="40" y="232" width="140" height="22" rx="4" fill="#fff" stroke="#188038"/>
+  <text x="110" y="247" font-size="11" text-anchor="middle" fill="#222">任务 / 调度器</text>
+  <rect x="195" y="232" width="140" height="22" rx="4" fill="#fff" stroke="#188038"/>
+  <text x="265" y="247" font-size="11" text-anchor="middle" fill="#222">队列 key_queue</text>
+  <rect x="350" y="232" width="140" height="22" rx="4" fill="#fff" stroke="#188038"/>
+  <text x="420" y="247" font-size="11" text-anchor="middle" fill="#222">互斥锁 g_xMutex</text>
+  <rect x="505" y="232" width="140" height="22" rx="4" fill="#fff" stroke="#188038"/>
+  <text x="575" y="247" font-size="11" text-anchor="middle" fill="#222">任务通知 Notify</text>
+  <!-- HAL 层 -->
+  <rect x="20" y="276" width="640" height="44" rx="8" fill="#fef7e0" stroke="#f9ab00"/>
+  <text x="36" y="296" font-size="13" fill="#b06000" font-weight="bold">HAL 驱动层（CubeMX 生成）：adc.c / dma.c / usart.c / gpio.c / stm32f4xx_it.c</text>
+  <text x="36" y="312" font-size="11" fill="#666">HAL_ADC / HAL_DMA / HAL_UART / HAL_GPIO / 中断回调链</text>
+  <!-- 硬件层 -->
+  <rect x="20" y="336" width="640" height="44" rx="8" fill="#f2f2f2" stroke="#888"/>
+  <text x="36" y="356" font-size="13" fill="#444" font-weight="bold">硬件：STM32F411CEU6 @100MHz</text>
+  <text x="36" y="372" font-size="11" fill="#666">PA1(ADC)　PA0(KEY)　PC13(LED)　PA9/PA10(USART1)　DMA2 Stream0　J-Link 调试口(RTT)</text>
+  <!-- 依赖箭头 -->
+  <line x1="340" y1="116" x2="340" y2="130" stroke="#0b5394" stroke-width="1.5" marker-end="url(#arr1)"/>
+  <line x1="340" y1="188" x2="340" y2="202" stroke="#0b5394" stroke-width="1.5" marker-end="url(#arr1)"/>
+  <line x1="340" y1="260" x2="340" y2="274" stroke="#0b5394" stroke-width="1.5" marker-end="url(#arr1)"/>
+  <line x1="340" y1="320" x2="340" y2="334" stroke="#0b5394" stroke-width="1.5" marker-end="url(#arr1)"/>
+</svg>
+<div class="caption">图 1：系统总体架构图（自上而下：APP 应用层 → 日志输出 → FreeRTOS 内核 → HAL 驱动 → 硬件）</div>
+</div>
+
+<!-- ==================== 5 逐文件代码详解 ==================== -->
+<h1>5. 逐文件代码详解</h1>
+<p>这一章把每个文件摊开讲。所有代码块都原样摘自工程文件，标题蓝条上标了真实路径，你可以打开工程对照着看。</p>
+
+<h2>5.1 main.c：程序的起点</h2>
+<p>单片机上电后，先跑启动文件（汇编）里的复位处理，初始化时钟默认值、搬运全局变量，最后跳进 C 语言的 <code>main()</code>。<code>main.c</code> 里的 main 函数一共干四件事：初始化硬件、初始化 FreeRTOS、创建任务、启动调度器。</p>
+<span class="codefile">Core/Src/main.c（main 函数主体）</span>
+<pre><code>int main(void)
+{
+  /* Reset of all peripherals, Initializes the Flash interface and the Systick. */
+  HAL_Init();
+
+  /* Configure the system clock */
+  SystemClock_Config();
+
+  /* Initialize all configured peripherals */
+  MX_GPIO_Init();
+  MX_DMA_Init();
+  MX_USART1_UART_Init();
+  MX_ADC1_Init();
+
+  /* Init scheduler */
+  osKernelInitialize();  /* Call init function for freertos objects (in cmsis_os2.c) */
+  MX_FREERTOS_Init();
+
+  /* Start scheduler */
+  osKernelStart();
+
+  /* We should never get here as control is now taken by the scheduler */
+  while (1)
+  {
+  }
+}</code></pre>
+<p>逐行白话：</p>
+<ul>
+  <li><code>HAL_Init()</code>：HAL 库"开机自检"。初始化 Flash 接口、滴答时基等最底层的东西，所有 HAL 函数能用之前必须先调它。</li>
+  <li><code>SystemClock_Config()</code>：把主频从默认的内部 16MHz 拉到 <strong>100MHz</strong>（外部 25MHz 晶振 → ÷12 → ×96 → ÷2）。就像给发动机换挡。</li>
+  <li><code>MX_GPIO_Init() / MX_DMA_Init() / MX_USART1_UART_Init() / MX_ADC1_Init()</code>：四个外设初始化，分别是引脚、DMA 中断、串口、ADC。<strong>注意顺序：DMA 要先于 ADC 初始化</strong>，否则 ADC 配 DMA 时搬运工还没"上班"。</li>
+  <li><code>osKernelInitialize()</code>：FreeRTOS 内核初始化（CMSIS-RTOS2 封装的名字），此时还没有任何任务在跑。</li>
+  <li><code>MX_FREERTOS_Init()</code>：<strong>本工程的"枢纽"</strong>——它在 <code>freertos.c</code> 里，里面第一件事就是调用 <code>app_main_init()</code>（下一节细讲）。</li>
+  <li><code>osKernelStart()</code>：启动调度器！从这一刻起，CPU 不再顺序执行 main 里的代码，而是按照优先级在各个任务之间"跳来跳去"。正常情况下这行<strong>永不返回</strong>，所以下面的 <code>while(1)</code> 是摆设（只有内核启动失败才会走到）。</li>
+</ul>
+<div class="note">main.c 里还有一个 <code>HAL_TIM_PeriodElapsedCallback()</code>：HAL 库自己也需要一个"心跳"来计时（比如超时判断），CubeMX 把它从默认的 SysTick 挪到了 TIM1 上（因为 SysTick 要让给 FreeRTOS 当节拍）。TIM1 每 1ms 中断一次，这个回调就调 <code>HAL_IncTick()</code> 给 HAL 的时钟加一。你暂时只要知道"HAL 的心跳走 TIM1，FreeRTOS 的节拍走 SysTick，两家互不抢"。</div>
+
+<h3>5.1.1 SystemClock_Config：25MHz 晶振怎么变成 100MHz</h3>
+<p>这段代码 CubeMX 生成，样子唬人，其实只做一道算术题：</p>
+<span class="codefile">Core/Src/main.c（SystemClock_Config 摘录）</span>
+<pre><code>RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
+RCC_OscInitStruct.HSEState = RCC_HSE_ON;
+RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
+RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
+RCC_OscInitStruct.PLL.PLLM = 12;
+RCC_OscInitStruct.PLL.PLLN = 96;
+RCC_OscInitStruct.PLL.PLLP = RCC_PLLP_DIV2;
+RCC_OscInitStruct.PLL.PLLQ = 4;</code></pre>
+<p>这串赋值是在描述一条"PLL 倍频流水线"。PLL（锁相环）是芯片里的"频率变速器"，能把外部晶振的频率变换成更高的系统频率。本板的完整计算过程：</p>
+<table>
+  <tr><th>步骤</th><th>算式</th><th>结果</th></tr>
+  <tr><td>外部晶振 HSE</td><td>板载 25MHz 晶振</td><td>25 MHz</td></tr>
+  <tr><td>÷ PLLM</td><td>25 ÷ 12</td><td>≈ 2.08 MHz（PLL 的输入，要求在 1~2MHz 附近）</td></tr>
+  <tr><td>× PLLN</td><td>2.08 × 96</td><td>200 MHz（VCO 输出）</td></tr>
+  <tr><td>÷ PLLP</td><td>200 ÷ 2</td><td><strong>100 MHz = 系统主频 SYSCLK</strong></td></tr>
+  <tr><td>÷ PLLQ</td><td>200 ÷ 4</td><td>50 MHz（预留给 USB 等 48MHz 类外设，本项目没用）</td></tr>
+</table>
+<p>紧接着的 <code>RCC_ClkInitStruct</code> 部分负责把 100MHz 分配给各条总线：AHB（CPU/内存/DMA 用）= 100MHz 不分频；APB1（低速外设总线）= 100 ÷ 2 = 50MHz；APB2（高速外设总线，挂着 ADC1 和 USART1）= 100MHz 不分频。还记得 5.8 节说"ADC 时钟 = PCLK2 ÷ 4 = 25MHz"吗？源头就在这里。</p>
+<div class="tip">记不住没关系：CubeMX 的时钟树页面里点一点鼠标就能自动算好这些分频/倍频系数，超出允许范围还会标红报错。看懂"25MHz 晶振最终变成 100MHz 主频"这条主线即可。</div>
+
+<h2>5.2 freertos.c：app_main_init 在哪里被调用</h2>
+<p>main.c 里调用的 <code>MX_FREERTOS_Init()</code> 就定义在这个文件，它是 CubeMX 专门留出来"装配 FreeRTOS 对象"（任务、队列、信号量……）的地方。<strong>本工程真正的业务装配——APP 层初始化，就挂在它的第一行</strong>：</p>
+<span class="codefile">Core/Src/freertos.c（MX_FREERTOS_Init）</span>
+<pre><code>void MX_FREERTOS_Init(void) {
+  /* USER CODE BEGIN Init */
+  app_main_init();
+  /* USER CODE END Init */
+
+  /* Create the thread(s) */
+  /* creation of defaultTask */
+  defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &amp;defaultTask_attributes);
+}</code></pre>
+<span class="codefile">Core/Src/freertos.c（defaultTask 的属性与函数体）</span>
+<pre><code>osThreadId_t defaultTaskHandle;
+const osThreadAttr_t defaultTask_attributes = {
+  .name = "defaultTask",
+  .stack_size = 128 * 4,
+  .priority = (osPriority_t) osPriorityNormal,
+};
+
+__weak void StartDefaultTask(void *argument)
+{
+  /* Infinite loop */
+  for(;;)
+  {
+    osDelay(1);
+  }
+}</code></pre>
+<p>逐行白话：</p>
+<ul>
+  <li><code>app_main_init()</code> 写在 <code>USER CODE BEGIN Init</code> 区段里——这是 CubeMX 留给用户的"自留地"，重新生成代码不会被擦掉。<strong>我们整个 APP 层（按键、LED、ADC、日志）都是从这一行发芽的</strong>，调用时调度器还没启动，所以里面可以放心地创建任务、队列、互斥锁，它们只是"登记造册"，要等 <code>osKernelStart()</code> 之后才真正跑起来。</li>
+  <li><code>osThreadNew(...)</code>：CMSIS-RTOS2 的建任务函数，等价于 FreeRTOS 原生的 <code>xTaskCreate</code>。它创建 CubeMX 自带的 <code>defaultTask</code>。</li>
+  <li>defaultTask 的优先级是 <code>osPriorityNormal</code>。注意一个<strong>坑</strong>：CMSIS-RTOS2 里 <code>osPriorityNormal = 24</code>（见 <code>cmsis_os2.h</code> 第 101 行），而封装层直接把这个数字当 FreeRTOS 优先级用（<code>cmsis_os2.c</code> 第 465 行 <code>prio = (UBaseType_t)attr-&gt;priority;</code>）。<strong>FreeRTOS 里数字越大优先级越高</strong>，所以 defaultTask(24) 其实比我们 APP 层的任务（优先级 1、2）高得多！好在它每 1ms 只醒一瞬间（<code>osDelay(1)</code> 立刻睡），不会饿死别人。</li>
+  <li><code>__weak</code>：弱符号，意思是"如果你别处定义了同名函数，用你那个"。本工程没重定义，所以用的就是这个空转版本。</li>
+</ul>
+
+<h2>5.3 APP/app_main.c：总装配车间 + EasyLogger 初始化</h2>
+<p>这就是"APP 分层"思想的体现：<code>freertos.c</code> 是 CubeMX 的地盘，不该堆业务代码；于是单独开一个 <code>app_main.c</code> 当"总装车间"，每个功能模块（按键/LED/日志/ADC）各提供一个 <code>xxx_init()</code>，这里按顺序装配。</p>
+<span class="codefile">APP/app_main.c（完整文件）</span>
+<pre><code>#include "app_main.h"
+#include "SEGGER_RTT.h"
+#include "elog.h"
+#include "key_task.h"
+#include "led_task.h"
+#include "adc_and_dma.h"
+
+void elog_app_init(void);
+
+void app_main_init()
+{
+    key_task_init();
+    led_task_init();
+    // SEGGER_RTT_Init();
+    elog_app_init();
+    adc_and_dma_init();
+}
+
+void elog_app_init(void)
+{
+    elog_init();  // 初始化elog   初始化的 EasyLogger 的核心功能，初始化后才可以使用下面的API。
+    // 日志颜色功能是将各个级别日志按照颜色进行区分，默认颜色功能是关闭的
+    // true: 使能，false: 失能
+    elog_set_text_color_enabled(true);
+
+    /* 设置每个级别的日志输出格式*/
+    // 输出所有内容
+    elog_set_fmt(ELOG_LVL_ASSERT, ELOG_FMT_ALL);
+
+    // 输出日志级别信息和日志TAG
+    elog_set_fmt(ELOG_LVL_ERROR, ELOG_FMT_LVL | ELOG_FMT_TAG);
+    elog_set_fmt(ELOG_LVL_WARN, ELOG_FMT_LVL | ELOG_FMT_TAG);
+    elog_set_fmt(ELOG_LVL_INFO, ELOG_FMT_LVL | ELOG_FMT_TAG);
+
+    // 除了时间、进程信息、线程信息之外，其余全部输出
+    elog_set_fmt(ELOG_LVL_DEBUG, ELOG_FMT_ALL &amp; ~(ELOG_FMT_TIME | ELOG_FMT_P_INFO | ELOG_FMT_T_INFO));
+
+    // 输出所有内容
+    elog_set_fmt(ELOG_LVL_VERBOSE, ELOG_FMT_ALL);
+
+    // 启动elog  在初始化完成后，必须调用启动方法，日志才会被输出。
+    elog_start();
+}</code></pre>
+<h3>5.3.1 app_main_init 的装配顺序</h3>
+<ol>
+  <li><code>key_task_init()</code>：创建按键消息队列 + key_reader 任务（见 5.4）。</li>
+  <li><code>led_task_init()</code>：创建 led_hander 任务（见 5.5）。<strong>为什么 LED 要在按键之后初始化？</strong>因为 led 任务要用按键队列 <code>key_queue</code>，必须先有队列再有等它的人。</li>
+  <li><code>SEGGER_RTT_Init()</code> 被注释掉了：因为下一步 <code>elog_init()</code> 内部会替我们调它（见下文），重复初始化没必要。</li>
+  <li><code>elog_app_init()</code>：初始化 EasyLogger 日志系统。</li>
+  <li><code>adc_and_dma_init()</code>：创建互斥锁和 ADC 流水线的两个任务（见 5.6，压轴）。</li>
+</ol>
+<h3>5.3.2 EasyLogger 初始化逐项讲</h3>
+<p>EasyLogger 是一个开源日志库（作者 armink），作用类似电脑上的 log4j：给每条日志贴上"级别"标签（断言/错误/警告/信息/调试/啰嗦），还能加颜色、时间戳、函数名。它内部怎么实现的不必深究，你只需掌握三个核心函数：</p>
+<ul>
+  <li><code>elog_init()</code>：初始化日志核心。<strong>顺藤摸瓜</strong>：它在 <code>Middlewares/Third_Party/EasyLogger/src/elog.c</code> 第 160 行，里面会调用移植层函数 <code>elog_port_init()</code>；而 <code>elog_port_init()</code> 在本工程的 <code>Middlewares/Third_Party/EasyLogger/port/elog_port.c</code> 第 40 行，函数体里就是 <code>SEGGER_RTT_Init();</code>——<strong>RTT 就是在这里被初始化的</strong>，这就是 app_main.c 里把那行注释掉的原因。</li>
+  <li><code>elog_set_text_color_enabled(true)</code>：打开彩色输出。RTT Viewer 里 ERROR 显示红、WARN 黄、INFO 青、DEBUG 绿……颜色定义在 <code>elog_cfg.h</code>（如 <code>ELOG_COLOR_DEBUG (F_GREEN ...)</code>）。</li>
+  <li><code>elog_set_fmt(级别, 格式)</code>：给每个级别单独定"输出行里包含哪些字段"。格式是可组合的位标志（定义在 <code>elog.h</code> 第 149-161 行）：
+    <table>
+      <tr><th>格式标志</th><th>含义</th></tr>
+      <tr><td><code>ELOG_FMT_LVL</code></td><td>日志级别（如 D/、E/）</td></tr>
+      <tr><td><code>ELOG_FMT_TAG</code></td><td>标签 TAG（本工程没自定义，默认 NO_TAG）</td></tr>
+      <tr><td><code>ELOG_FMT_TIME</code></td><td>时间戳（本工程移植层返回 FreeRTOS 的 Tick 数）</td></tr>
+      <tr><td><code>ELOG_FMT_P_INFO / ELOG_FMT_T_INFO</code></td><td>进程信息 / 线程（任务）名</td></tr>
+      <tr><td><code>ELOG_FMT_DIR / ELOG_FMT_FUNC / ELOG_FMT_LINE</code></td><td>文件名 / 函数名 / 行号</td></tr>
+      <tr><td><code>ELOG_FMT_ALL</code></td><td>以上全部</td></tr>
+    </table>
+    本工程的搭配心思：ASSERT/VERBOSE 全量输出；ERROR/WARN/INFO 只要级别+TAG（简短）；<strong>DEBUG 输出除时间、进程、线程外的全部</strong>——所以我们看到的 <code>log_d</code> 日志带级别、TAG、文件、函数、行号，方便定位。
+  </li>
+  <li><code>elog_start()</code>：启动日志。EasyLogger 规定必须 start 之后日志才真正输出，相当于"开业剪彩"。</li>
+</ul>
+<h3>5.3.3 日志最终从哪里输出？</h3>
+<p>看移植层 <code>elog_port.c</code> 的三个关键函数：</p>
+<span class="codefile">Middlewares/Third_Party/EasyLogger/port/elog_port.c（摘录）</span>
+<pre><code>ElogErrCode elog_port_init(void) {
+    ElogErrCode result = ELOG_NO_ERR;
+	SEGGER_RTT_Init();
+    return result;
+}
+
+void elog_port_output(const char *log, size_t size) {
+    SEGGER_RTT_Write(0,log,size);
+}
+
+void elog_port_output_lock(void) {
+    taskENTER_CRITICAL();
+}</code></pre>
+<ul>
+  <li><code>elog_port_output</code>：所有 <code>log_d/log_e/...</code> 最终汇到这里，<strong>经 <code>SEGGER_RTT_Write(0, ...)</code> 写到 RTT 通道 0</strong>。结论：<strong>EasyLogger 日志只从 J-Link 的 RTT Viewer 里看，串口上看不到</strong>。</li>
+  <li><code>elog_port_output_lock/unlock</code>：EasyLogger 自己内部也怕多个任务同时打印把一行字搅乱，它用的是 FreeRTOS 的<strong>临界区</strong>（<code>taskENTER_CRITICAL()</code>，短暂关可屏蔽中断）来保护输出那一下。注意这和我们 APP 层用的互斥锁是两种不同的保护手段，第 7 章会对比。</li>
+  <li>另外 <code>elog_port_get_time()</code> 返回 <code>xTaskGetTickCount()</code>（FreeRTOS 运行毫秒数），<code>elog_port_get_t_info()</code> 返回当前任务名 <code>pcTaskGetName(NULL)</code>——这就是日志里时间戳和线程名的来源。</li>
+</ul>
+
+<h2>5.4 APP/key_task.c：按键扫描任务</h2>
+<p>这个文件里其实有两套方案，用 <code>#if 0 ... #else ... #endif</code> 切换：上半套（被 <code>#if 0</code> 关掉）是"外部中断 + 软件定时器消抖"；下半套（生效的）是"任务轮询消抖"。<code>#if 0</code> 是 C 预处理器的开关：条件为 0，里面的代码编译器直接当不存在，常用于保留旧方案作对照。我们只讲生效的下半套。</p>
+<span class="codefile">APP/key_task.c（队列创建）</span>
+<pre><code>uint8_t key_msg_buf[8];
+StaticQueue_t key_queue_container;
+QueueHandle_t key_queue = NULL;
+int queue_init()
+{
+    key_queue = xQueueCreateStatic(8, 1, key_msg_buf, &amp;key_queue_container);
+    if (key_queue) {
+        return 0;
+    }
+    return -1;
+}</code></pre>
+<ul>
+  <li><strong>队列是什么</strong>：大白话讲就是"传送带/留言箱"——一个任务往里放消息，另一个任务从另一头取，取不到就睡（阻塞）在箱边等。<code>key_queue</code> 就是按键消息的留言箱。</li>
+  <li><code>xQueueCreateStatic(8, 1, key_msg_buf, &amp;key_queue_container)</code>：静态创建一个队列。参数依次是：<strong>队列容量 8 条</strong>、<strong>每条 1 字节</strong>、用户提供的存储区 <code>key_msg_buf</code>（8×1=8 字节）、队列控制块 <code>key_queue_container</code>。"静态"的意思是内存全由我们自己提前备好（全局数组），不动用 FreeRTOS 的堆。</li>
+</ul>
+<span class="codefile">APP/key_task.c（key_reader 任务与初始化，#else 生效分支）</span>
+<pre><code>/* 1. create a key value read thread */
+void key_reader(void* parm)
+{
+    uint8_t is_key_down = 0;
+    while (1) {
+        if (HAL_GPIO_ReadPin(KEY_GPIO_Port, KEY_Pin) == GPIO_PIN_RESET) {
+            /* send signal to led task */
+            vTaskDelay(pdMS_TO_TICKS(20));
+            if (HAL_GPIO_ReadPin(KEY_GPIO_Port, KEY_Pin) == GPIO_PIN_RESET) {
+                if (is_key_down == 0) {
+                    is_key_down = 1;
+                    printf("key down\r\n");
+                    xQueueSendToBack(key_queue, &amp;is_key_down, portMAX_DELAY);
+                }
+            }
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(20));
+            if (HAL_GPIO_ReadPin(KEY_GPIO_Port, KEY_Pin) == GPIO_PIN_SET) {
+                if (is_key_down == 1) {
+                    is_key_down = 0;
+                    printf("key up\r\n");
+                    xQueueSendToBack(key_queue, &amp;is_key_down, portMAX_DELAY);
+                }
+            }
+        }
+    }
+}
+StaticTask_t key_reader_container;
+StackType_t key_reader_stack[0x200];
+int key_task_init(void)
+{
+    queue_init();
+    TaskHandle_t re =
+        xTaskCreateStatic(key_reader, "key_reader", 0x200, NULL, 1, key_reader_stack, &amp;key_reader_container);
+    if (re) {
+        return 0;
+    } else {
+        printf("task create faild\r\n");
+        return -1;
+    }
+}</code></pre>
+<p>逐行白话：</p>
+<ul>
+  <li><strong>整体逻辑</strong>：这是一个 20ms 一圈的轮询循环。每圈读一次 PA0 电平：如果和上次状态（<code>is_key_down</code>）不一样，先睡 20ms 再读一次确认——这就是<strong>软件消抖</strong>。机械按键按下/弹起时触点会像皮球落地一样"弹跳"几毫秒，直接响应会一次按键触发好几次；睡 20ms 再确认，弹跳早就停了。</li>
+  <li><code>GPIO_PIN_RESET</code>（低电平）表示按下：PA0 按键按下接地。<code>pdMS_TO_TICKS(20)</code> 把 20 毫秒换算成 FreeRTOS 的节拍数（本工程 1 节拍=1ms，所以就是 20 拍）。</li>
+  <li>确认状态真的变了之后：<code>printf("key down\r\n")</code> 打印一句（走串口+RTT，见 5.7），再 <code>xQueueSendToBack(key_queue, &amp;is_key_down, portMAX_DELAY)</code> 把新状态塞进队列尾部。第三个参数 <code>portMAX_DELAY</code> 表示"队列满了就一直等到有位置"（队列 8 格，实际不会满）。</li>
+  <li><code>is_key_down</code> 变量的作用是<strong>边沿检测</strong>：只有"状态发生变化"那一刻才发消息，按住不动不会狂发。</li>
+  <li><code>xTaskCreateStatic(...)</code>：静态创建任务，7 个参数依次是：任务函数 <code>key_reader</code>、任务名 <code>"key_reader"</code>、栈深度 <code>0x200</code>（注意单位是"字"，512 字 × 4 字节 = 2KB）、传给任务的参数 <code>NULL</code>、<strong>优先级 1</strong>、用户自备的栈数组、任务控制块。</li>
+</ul>
+<div class="tip">PA0 在 gpio.c 里明明配了外部中断，为什么这里用轮询？因为轮询写法最简单、最适合教学演示消抖。中断版（#if 0 那段 + stm32f4xx_it.c 里的 EXTI0_IRQHandler）保留着供对照学习——当前生效代码里 EXTI0 中断来了也只是走个过场（HAL 默认弱回调啥也不干）。</div>
+
+<h2>5.5 APP/led_task.c：LED 任务</h2>
+<span class="codefile">APP/led_task.c（完整文件）</span>
+<pre><code>void led_hander(void* parm)
+{
+    uint8_t is_key_down = 0;
+    while (1) {
+        if (xQueueReceive(key_queue, &amp;is_key_down, portMAX_DELAY) == pdPASS) {
+            if (is_key_down) {
+                HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+            }
+        }
+    }
+}
+
+StaticTask_t led_hander_container;
+StackType_t led_hander_stack[0x200];
+int led_task_init(void)
+{
+    TaskHandle_t re =
+        xTaskCreateStatic(led_hander, "led_hander", 0x200, NULL, 1, led_hander_stack, &amp;led_hander_container);
+    ...</code></pre>
+<p>逐行白话：</p>
+<ul>
+  <li><code>xQueueReceive(key_queue, &amp;is_key_down, portMAX_DELAY)</code>：从队列取一条消息。<code>portMAX_DELAY</code> 表示"没消息就一直睡"——任务进入<strong>阻塞态</strong>，不占 CPU，这是 RTOS 程序省电高效的关键：没事干的任务都在睡觉。</li>
+  <li>收到消息且是"按下"（值 1）：<code>HAL_GPIO_TogglePin</code> 翻转 PC13，LED 亮→灭或灭→亮。松开消息（值 0）直接忽略。</li>
+  <li>任务优先级也是 1，栈同样 2KB，静态创建。</li>
+</ul>
+<p>于是按键这条线就是：<strong>key_reader 生产消息 → key_queue 传送带 → led_hander 消费消息</strong>。两个任务互不认识、互不调用，只靠队列解耦——这就是 RTOS 里经典的"生产者-消费者"模型，马上 ADC 部分还会再见到它的升级版。</p>
+
+<h2>5.6 APP/adc_and_dma.c：ADC + DMA + 互斥锁（核心中的核心）</h2>
+<p>全项目最重要的一个文件，123 行，请泡杯茶慢慢看。先看全局变量和"暗号"定义：</p>
+<span class="codefile">APP/adc_and_dma.c（头部：变量与位定义）</span>
+<pre><code>static SemaphoreHandle_t g_xMutex;
+static TaskHandle_t g_dma_handle, g_adc_handle;
+
+#define BIT(x) (1 &lt;&lt; (x))
+#define PRODUCED(x) BIT(x)
+#define CONSUMING(x) BIT(x)
+#define BIT_DMA BIT(8)
+
+uint32_t* pdata;
+uint8_t w_ch = 0, r_ch = 0;</code></pre>
+<ul>
+  <li><code>g_xMutex</code>：<strong>互斥锁的"钥匙"</strong>（句柄）。<code>SemaphoreHandle_t</code> 说明互斥锁在 FreeRTOS 里本质是信号量家族的一员。</li>
+  <li><code>g_dma_handle / g_adc_handle</code>：两个任务的"工牌"（任务句柄），发任务通知时要用它指明"通知谁"。</li>
+  <li><code>BIT(x) = (1 &lt;&lt; x)</code>：把 1 左移 x 位，得到"第 x 位为 1、其余为 0"的掩码。比如 BIT(0)=0x01、BIT(1)=0x02、BIT(8)=0x100。</li>
+  <li><code>PRODUCED(x)</code>："x 号格子已生产完成"的暗号位——槽 0 用 bit0、槽 1 用 bit1。<code>CONSUMING(x)</code>："x 号格子正在/已被消费"的暗号位，碰巧也复用 bit0/bit1（用在不同任务的通知值里，不会混）。<code>BIT_DMA</code>："DMA 搬完一个数据"的暗号位，用 bit8。</li>
+  <li><code>pdata</code>：指向双缓冲的指针，后面 malloc 出 8 字节 = 2 个 uint32_t，即 pdata[0]、pdata[1] 两个格子。<code>w_ch</code> 是当前"写通道"（DMA 往哪格搬），0 和 1 之间来回切；<code>r_ch</code> 定义了但代码里没用到（遗留变量，知道即可）。</li>
+</ul>
+
+<h3>5.6.1 中断回调：搬运工的"门铃"</h3>
+<span class="codefile">APP/adc_and_dma.c（DMA 传输完成回调）</span>
+<pre><code>void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* hadc)
+{
+    BaseType_t xHigherPriorityTaskWoken = pdFALSE, xResult;
+    xResult = xTaskNotifyFromISR(g_dma_handle, BIT_DMA, eSetBits, &amp;xHigherPriorityTaskWoken);
+    if (xResult == pdPASS) {
+        portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+    }
+}</code></pre>
+<ul>
+  <li><strong>谁调它</strong>：DMA 搬完 1 个 ADC 数据 → 触发 DMA2 Stream0 中断 → <code>stm32f4xx_it.c</code> 的 <code>DMA2_Stream0_IRQHandler</code> → HAL 层层转发 → 落到这个回调。这是 HAL 的"回调链"，5.9 节有完整链路图。</li>
+  <li><code>xTaskNotifyFromISR(...)</code>：<strong>任务通知</strong>，大白话是"给某个任务的专属门铃/微信消息"，比队列轻量、快。四个参数：通知谁（<code>g_dma_handle</code>，即 dma_handler 任务）、捎什么信息（<code>BIT_DMA</code> 这个位）、怎么捎（<code>eSetBits</code> = 把位"或"进任务的通知值，相当于在留言板上盖个章）、<code>&amp;xHigherPriorityTaskWoken</code> 是个出口参数——如果这声门铃唤醒了一个比当前被打断者优先级更高的任务，FreeRTOS 会把它置为 pdTRUE。</li>
+  <li><code>portYIELD_FROM_ISR(...)</code>：如果上面说"有更重要的任务醒了"，立刻在中断出口处请求一次任务切换，让 dma_handler 马上跑，而不是等被打断的任务跑完。<strong>中断里只能用带 FromISR 后缀的 API</strong>，这是铁律。</li>
+</ul>
+
+<h3>5.6.2 dma_handler 任务：流水线"生产工"（优先级 2）</h3>
+<span class="codefile">APP/adc_and_dma.c（dma_handler，生产循环）</span>
+<pre><code>void dma_handler(void* parm)
+{
+    uint32_t adc_evt_mask = 0, dma_evt_mask = 0;
+    pdata = malloc(8);
+    if (!pdata) {
+        log_e("malloc err");
+        return;
+    }
+    memset(pdata, 0, 8);
+
+    /* 0. start first dma transfer */
+    log_d("get mutex %d ok", w_ch);
+    HAL_StatusTypeDef status = HAL_ADC_Start_DMA(&amp;hadc1, &amp;pdata[w_ch], 1);
+    if (status != HAL_OK) {
+        log_e("HAL_ADC_Start_DMA ng");
+    }
+    while (1) {
+        /* 1. wait until dma transfer finished */
+        do {
+            xTaskNotifyWait(0x0, BIT_DMA, &amp;dma_evt_mask, portMAX_DELAY);
+        } while (0 == (dma_evt_mask &amp; BIT_DMA));
+
+        /* 2. notify adc thread data produced done */
+        xTaskNotifyAndQuery(g_adc_handle, PRODUCED(w_ch), eSetBits, &amp;adc_evt_mask);
+
+        log_d("adc_evt_mask 0x%x", adc_evt_mask);
+        /* 3. let dma start next transfer */
+        w_ch = !w_ch; /* change next write ch */
+        if (adc_evt_mask &amp; PRODUCED(w_ch)) {
+            /* 3.1 buffer is full, wait adc app consuming data */
+            while (0 == (dma_evt_mask &amp; CONSUMING(w_ch))) {
+                xTaskNotifyWait(0x0, CONSUMING(w_ch), &amp;dma_evt_mask, portMAX_DELAY);
+            }
+
+            /* 3.2 wait adc app consumed data finish, take mutex */
+            xSemaphoreTake(g_xMutex, portMAX_DELAY);
+            xSemaphoreGive(g_xMutex); /* give mutex */
+        } else {
+            /* buffer may already consumed, clear consuming bit */
+            ulTaskNotifyValueClear(NULL, CONSUMING(w_ch));
+        }
+
+        /* 3.3 start next transfer */
+        status = HAL_ADC_Start_DMA(&amp;hadc1, &amp;pdata[w_ch], 1);
+        if (status != HAL_OK) {
+            log_e("HAL_ADC_Start_DMA ng");
+        }
+    }
+}</code></pre>
+<p>这个任务是"生产者"，职责：<strong>不停下单让 DMA 采样，采完一单就把"货已上架"的暗号发给消费者，然后换一个格子继续下单；如果发现新格子里的旧货还没被取走，就等消费者取完、确认腾空了再下单。</strong>逐步讲：</p>
+<ol>
+  <li><code>pdata = malloc(8)</code>：从 C 库堆申请 8 字节，得到两个 uint32_t 格子，并 <code>memset</code> 清零。申请失败用 <code>log_e</code>（ERROR 级）打日志并退出任务。</li>
+  <li><code>HAL_ADC_Start_DMA(&amp;hadc1, &amp;pdata[w_ch], 1)</code>：<strong>一句话同时启动 ADC 和 DMA</strong>——"ADC 你开采，DMA 你把结果搬到 pdata[w_ch]，搬 1 个就按门铃"。三个参数：ADC 句柄、目标地址、搬运个数。此刻 w_ch=0，第一单下到 0 号格。</li>
+  <li>进入主循环。<code>xTaskNotifyWait(0x0, BIT_DMA, &amp;dma_evt_mask, portMAX_DELAY)</code>：等自己的"门铃"。四个参数：进入时不要清位（0x0）、<strong>退出时清除 BIT_DMA 位</strong>（签收后撕掉便签）、收到的通知值存到 dma_evt_mask、永远等。外面的 do-while 是防御性写法：万一被别的位叫醒，确认 BIT_DMA 真的到了才继续。</li>
+  <li>门铃响（DMA 搬完）→ <code>xTaskNotifyAndQuery(g_adc_handle, PRODUCED(w_ch), eSetBits, &amp;adc_evt_mask)</code>：给消费者 adc_app 发" w_ch 号格已生产"的暗号；<strong>AndQuery 的意思是顺便把 adc_app 当前的通知值抄一份回来</strong>（存进 adc_evt_mask）——这步"抄作业"很关键，下一步要用它判断消费者欠不欠账。</li>
+  <li><code>w_ch = !w_ch</code>：写通道 0→1 或 1→0，<strong>双缓冲换格</strong>。</li>
+  <li>核心判断 <code>if (adc_evt_mask &amp; PRODUCED(w_ch))</code>：抄回来的 adc_app 通知值里，如果"新 w_ch 号格已生产"的章还没被撕掉，说明<strong>上一批放在这个格子里的数据 adc_app 还没来得及取</strong>（两格都占着，缓冲满了）！此时不能直接下单（会覆盖旧数据），要先等：
+    <ul>
+      <li><code>while (0 == (dma_evt_mask &amp; CONSUMING(w_ch))) xTaskNotifyWait(...)</code>：等 adc_app 发来"我开始消费这个格子了"的 CONSUMING 暗号。</li>
+      <li><code>xSemaphoreTake(g_xMutex, portMAX_DELAY); xSemaphoreGive(g_xMutex);</code>：<strong>本项目互斥锁出场的位置之一</strong>！拿到锁立刻还。这个"拿一下就还"不是闲得慌：adc_app 消费数据时全程持锁，如果它还没消费完，这里的 Take 就会睡着等它还；Take 能成功的那一刻，恰好证明 adc_app 已经打印完、还了锁、格子彻底腾空。<strong>锁在这里是一座"独木桥"：确认对岸的人走完了，我再过。</strong></li>
+    </ul>
+  </li>
+  <li>else 分支：新格子不欠账（早被消费了），用 <code>ulTaskNotifyValueClear(NULL, CONSUMING(w_ch))</code> 把自己通知值里可能残留的 CONSUMING 章撕掉（NULL 表示操作自己），避免上一轮的陈年暗号误导判断，然后直接下单。</li>
+  <li><code>HAL_ADC_Start_DMA(...)</code> 再下单，开始往新格子搬，循环往复。</li>
+</ol>
+
+<h3>5.6.3 adc_app 任务：流水线"消费工"（优先级 1）</h3>
+<span class="codefile">APP/adc_and_dma.c（adc_app，消费循环）</span>
+<pre><code>void adc_app(void* parm)
+{
+    uint32_t adc_evt_mask = 0;
+    while (1) {
+        /* 1. wait any data finish, not clear PRODUCED(0) | PRODUCED(1) */
+        xTaskNotifyWait(0x0, 0x0, &amp;adc_evt_mask, portMAX_DELAY);
+
+        /* 2. get mutex and log data */
+        for (int i = 0; i &lt; 2; i++) {
+            if (adc_evt_mask &amp; PRODUCED(i)) {
+                /* 2.1 take mutex, and set consuming bit */
+                xSemaphoreTake(g_xMutex, portMAX_DELAY);
+                xTaskNotify(g_dma_handle, CONSUMING(i), eSetBits);
+                /* 2.2 consuming data */
+                log_d("buffer %d, adc code is %d", i, pdata[i]);
+
+                /* 2.3 after consumed done, clear produced bit */
+                ulTaskNotifyValueClear(NULL, PRODUCED(i));
+                xSemaphoreGive(g_xMutex);
+            }
+        }
+    }
+}</code></pre>
+<p>逐步讲：</p>
+<ol>
+  <li><code>xTaskNotifyWait(0x0, 0x0, &amp;adc_evt_mask, portMAX_DELAY)</code>：等"有货上架"的门铃。<strong>注意第二、三个 0x0：退出时一个位都不清</strong>，因为下面要自己逐格处理、逐格销账。没货时任务睡死在阻塞态，不耗 CPU。</li>
+  <li>被叫醒后，for 循环检查两个格子：哪格的 PRODUCED 章盖着，就处理哪格。两格都有货就一起处理（这就是为什么不能只清位——一次可能欠两格）。</li>
+  <li>处理一格的完整动作，<strong>全程在互斥锁保护之下</strong>：
+    <ul>
+      <li><code>xSemaphoreTake(g_xMutex, portMAX_DELAY)</code>：拿钥匙进厕所。从这一刻到 Give 为止，dma_handler 那边休想通过它自己的 Take 检查点。</li>
+      <li><code>xTaskNotify(g_dma_handle, CONSUMING(i), eSetBits)</code>：第一时间告诉生产者"我开始动 i 号格了"，让那边（如果在等）能继续往下走到锁的检查点。</li>
+      <li><code>log_d("buffer %d, adc code is %d", i, pdata[i])</code>：<strong>真正的"消费"动作</strong>——把这个格子的 ADC 原始值（0~4095）打印成 DEBUG 日志，输出到 RTT。这是整个临界区里最重要的一行，也是最耗时的一行（打印慢）。</li>
+      <li><code>ulTaskNotifyValueClear(NULL, PRODUCED(i))</code>：撕掉自己通知值里"i 号格已生产"的章，表示这格账清了。</li>
+      <li><code>xSemaphoreGive(g_xMutex)</code>：出厕所还钥匙。</li>
+    </ul>
+  </li>
+</ol>
+<div class="warn">互斥锁保护的共享资源到底是什么？<strong>是 pdata 双缓冲格子的"读写排他权"</strong>：adc_app 持锁期间"读格子 + 打印"是一个不可分割的整体；dma_handler 在覆盖同一格之前，必须用"Take 成功"来证明这个整体已经结束。没有锁，DMA 可能在 log_d 打印到一半时把新值盖进格子，打印出"半新半旧"的错乱数据。第 7、8 章还会把这个场景掰碎了讲。</div>
+
+<h3>5.6.4 adc_and_dma_init：建锁、建任务</h3>
+<span class="codefile">APP/adc_and_dma.c（初始化函数）</span>
+<pre><code>void adc_and_dma_init()
+{
+    g_xMutex = xSemaphoreCreateMutex();
+    if (g_xMutex == NULL) {
+        log_e("create g_xMutex faild");
+    }
+
+    xTaskCreate(adc_app, "adc app", 0x200, NULL, 1, &amp;g_adc_handle);
+    if (!g_adc_handle) {
+        log_e("create adc app task faild");
+    }
+    xTaskCreate(dma_handler, "dma app", 0x200, NULL, 2, &amp;g_dma_handle);
+    if (!g_dma_handle) {
+        log_e("create dma_handler task faild");
+    }
+    return;
+}</code></pre>
+<ul>
+  <li><code>xSemaphoreCreateMutex()</code>：创建互斥锁，<strong>必须在任务跑起来之前创建好</strong>。它返回句柄存进 g_xMutex；NULL 表示创建失败（一般是堆不够）。</li>
+  <li>两个 <code>xTaskCreate</code>（动态创建，内存从 FreeRTOS 堆分配，和 key/led 的静态创建形成对照）：
+    <ul>
+      <li><code>adc_app</code>：优先级 <strong>1</strong>，栈 0x200 字（2KB），句柄存 g_adc_handle。</li>
+      <li><code>dma_handler</code>：优先级 <strong>2</strong>，栈 2KB，句柄存 g_dma_handle。<strong>生产者优先级更高</strong>，保证数据通路通畅、采样不被日志打印拖住。</li>
+    </ul>
+  </li>
+  <li>顺序讲究：先建锁，再建任务——任务一跑起来就要用锁，锁必须先到岗。</li>
+</ul>
+
+<h2>5.7 APP/retarget.c：printf 是怎么跑到串口的</h2>
+<p>C 语言的 printf 本来是为电脑设计的，它怎么知道单片机的字该从哪个引脚出去？答案是：<strong>printf 内部最后会调用一个"输出单个字符"的底层函数，我们把这个函数重写（重定向），让它把字符塞进串口</strong>。</p>
+<span class="codefile">APP/retarget.c（完整文件）</span>
+<pre><code>#include "usart.h"
+#include &lt;stdio.h&gt;
+#include "SEGGER_RTT.h"
+#ifdef __GNUC__
+    #define PUTCHAR_PROTOTYPE int _io_putchar(int ch)
+#else
+    #define PUTCHAR_PROTOTYPE int fputc(int ch, FILE* f)
+#endif /* __GNUC__*/
+
+/******************************************************************
+     *@brief  Retargets the C library printf  function to the USART.
+     *@param  None
+     *@retval None
+     ******************************************************************/
+PUTCHAR_PROTOTYPE
+{
+    HAL_UART_Transmit(&amp;huart1, (uint8_t*)&amp;ch, 1, 0xFFFF);
+    // SEGGER_RTT_printf(0, "%c", ch);
+    SEGGER_RTT_Write(0,&amp;ch,1);
+    return ch;
+}</code></pre>
+<ul>
+  <li><code>#ifdef __GNUC__</code>：GCC 编译器（如 STM32CubeIDE）要重写 <code>_io_putchar</code>；本工程是 Keil MDK（ARM 编译器），所以走 else 分支，重写的是 C 库的 <code>fputc</code>。printf → 内部调用 fputc 逐字符输出。</li>
+  <li><code>HAL_UART_Transmit(&amp;huart1, (uint8_t*)&amp;ch, 1, 0xFFFF)</code>：把这个字符从 USART1 发出去。参数：串口句柄、字符地址、发 1 个字节、超时 0xFFFF（等够久）。</li>
+  <li><code>SEGGER_RTT_Write(0, &amp;ch, 1)</code>：<strong>同一个字符再写一份到 RTT 通道 0</strong>。所以 printf 的内容在串口助手和 RTT Viewer 里都能看到。</li>
+</ul>
+<div class="note">把两条输出路再捋一遍：<strong>printf</strong>（key_task 里的 key down/up）→ fputc → 串口 + RTT 双份；<strong>log_x</strong>（adc_and_dma 里的采样日志）→ EasyLogger → elog_port_output → 只有 RTT。想只用串口的读者，把 elog_port_output 里改成调 HAL_UART_Transmit 即可（动手实验 4 会让你试试）。</div>
+
+<h2>5.8 Core/Src 下的外设配置：adc.c / dma.c / usart.c / gpio.c</h2>
+<p>这四个文件全部由 CubeMX 生成，长得都很像："填一张配置表 → 调 HAL_xxx_Init → 顺便把引脚和 DMA 配好"。我们只挑和本项目行为直接相关的参数讲。</p>
+
+<h3>5.8.1 adc.c：ADC1 配置</h3>
+<span class="codefile">Core/Src/adc.c（MX_ADC1_Init 摘录）</span>
+<pre><code>hadc1.Instance = ADC1;
+hadc1.Init.ClockPrescaler = ADC_CLOCK_SYNC_PCLK_DIV4;
+hadc1.Init.Resolution = ADC_RESOLUTION_12B;
+hadc1.Init.ScanConvMode = DISABLE;
+hadc1.Init.ContinuousConvMode = DISABLE;
+hadc1.Init.DiscontinuousConvMode = DISABLE;
+hadc1.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_NONE;
+hadc1.Init.ExternalTrigConv = ADC_SOFTWARE_START;
+hadc1.Init.DataAlign = ADC_DATAALIGN_RIGHT;
+hadc1.Init.NbrOfConversion = 1;
+hadc1.Init.DMAContinuousRequests = DISABLE;
+hadc1.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
+if (HAL_ADC_Init(&amp;hadc1) != HAL_OK)
+{
+  Error_Handler();
+}
+
+sConfig.Channel = ADC_CHANNEL_1;
+sConfig.Rank = 1;
+sConfig.SamplingTime = ADC_SAMPLETIME_3CYCLES;
+if (HAL_ADC_ConfigChannel(&amp;hadc1, &amp;sConfig) != HAL_OK)
+{
+  Error_Handler();
+}</code></pre>
+<table>
+  <tr><th>参数</th><th>值</th><th>白话解释</th></tr>
+  <tr><td>ClockPrescaler</td><td>PCLK2 ÷ 4</td><td>ADC 的工作时钟：APB2 是 100MHz，÷4 = 25MHz。ADC 不能跑太快，这个频率在手册允许范围内。</td></tr>
+  <tr><td>Resolution</td><td>12 位</td><td>0~3.3V 切成 4096 份，读数范围 0~4095。</td></tr>
+  <tr><td>ScanConvMode</td><td>DISABLE</td><td>不扫描多通道，只盯一个通道。</td></tr>
+  <tr><td>ContinuousConvMode</td><td>DISABLE</td><td>单次转换：采一次就停，要采下一次得重新启动——所以 dma_handler 每次都要重新调 HAL_ADC_Start_DMA。</td></tr>
+  <tr><td>ExternalTrigConv(Edge)</td><td>SOFTWARE_START / NONE</td><td>软件触发：代码说采才采，不接定时器等外部触发源。</td></tr>
+  <tr><td>DataAlign</td><td>右对齐</td><td>12 位结果放在 16 位寄存器的低 12 位，读出来直接就是 0~4095，不用移位。</td></tr>
+  <tr><td>NbrOfConversion</td><td>1</td><td>一个序列只采 1 个通道。</td></tr>
+  <tr><td>DMAContinuousRequests</td><td>DISABLE</td><td>DMA 请求不连续产生，配单次模式使用。</td></tr>
+  <tr><td>Channel / Rank / SamplingTime</td><td>通道 1（PA1）/ 第 1 个 / 3 个 ADC 周期</td><td>采样电容充电只用 3 个周期，最快档——信号源阻抗低时才敢这么干。采样 3 + 转换 12 ≈ 15 个 ADC 周期 ≈ 0.6µs 出一个数。</td></tr>
+</table>
+<p>同文件里的 <code>HAL_ADC_MspInit()</code> 负责"打地基"：开 ADC1 和 GPIOA 时钟、把 PA1 配成模拟输入（<code>GPIO_MODE_ANALOG</code>，不接上下拉），以及配置 ADC 的御用 DMA：</p>
+<span class="codefile">Core/Src/adc.c（HAL_ADC_MspInit 中的 DMA 配置）</span>
+<pre><code>hdma_adc1.Instance = DMA2_Stream0;
+hdma_adc1.Init.Channel = DMA_CHANNEL_0;
+hdma_adc1.Init.Direction = DMA_PERIPH_TO_MEMORY;
+hdma_adc1.Init.PeriphInc = DMA_PINC_DISABLE;
+hdma_adc1.Init.MemInc = DMA_MINC_ENABLE;
+hdma_adc1.Init.PeriphDataAlignment = DMA_PDATAALIGN_WORD;
+hdma_adc1.Init.MemDataAlignment = DMA_MDATAALIGN_WORD;
+hdma_adc1.Init.Mode = DMA_NORMAL;
+hdma_adc1.Init.Priority = DMA_PRIORITY_LOW;
+hdma_adc1.Init.FIFOMode = DMA_FIFOMODE_DISABLE;
+if (HAL_DMA_Init(&amp;hdma_adc1) != HAL_OK)
+{
+  Error_Handler();
+}
+
+__HAL_LINKDMA(adcHandle,DMA_Handle,hdma_adc1);</code></pre>
+<ul>
+  <li><strong>搬运路线</strong>：DMA2 的 Stream0 / Channel0（手册规定 ADC1 就挂这条线），方向"外设 → 内存"（<code>DMA_PERIPH_TO_MEMORY</code>），即从 ADC 数据寄存器搬到 pdata。</li>
+  <li><code>PeriphInc = DISABLE / MemInc = ENABLE</code>：源头地址固定不动（总是 ADC 那个窗口），目的地址每搬一个自增一次（往数组下一格走）。本项目每次只搬 1 个，自增效果体现不出来，但配置习惯如此。</li>
+  <li>数据宽度两边都是 WORD（32 位），和 pdata 的 uint32_t 格子配套。</li>
+  <li><code>Mode = DMA_NORMAL</code>：普通模式，搬完即停工，要人重新下单——这正是 dma_handler 每轮都调 <code>HAL_ADC_Start_DMA</code> 的原因。</li>
+  <li><code>__HAL_LINKDMA</code>：把 DMA 句柄挂到 ADC 句柄上，从此 <code>HAL_ADC_Start_DMA</code> 一个函数就能指挥两个外设。</li>
+</ul>
+
+<h3>5.8.2 dma.c：DMA 控制器总开关</h3>
+<span class="codefile">Core/Src/dma.c（完整 MX_DMA_Init）</span>
+<pre><code>void MX_DMA_Init(void)
+{
+  /* DMA controller clock enable */
+  __HAL_RCC_DMA2_CLK_ENABLE();
+
+  /* DMA interrupt init */
+  /* DMA2_Stream0_IRQn interrupt configuration */
+  HAL_NVIC_SetPriority(DMA2_Stream0_IRQn, 5, 0);
+  HAL_NVIC_EnableIRQ(DMA2_Stream0_IRQn);
+}</code></pre>
+<ul>
+  <li>开 DMA2 时钟（不给时钟，外设就是一堆没电的废铁）。</li>
+  <li><code>HAL_NVIC_SetPriority(DMA2_Stream0_IRQn, 5, 0)</code>：把"DMA 搬完"中断的优先级设为 <strong>5</strong>。这个数字大有讲究：FreeRTOSConfig.h 规定 <code>configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY = 5</code>，意思是<strong>优先级数值 ≥5 的中断里才允许调用 FromISR 版 API</strong>（如本项目的 xTaskNotifyFromISR）。设成 5 正好卡在门槛上——能用，又比内核自己的中断（15，最低）紧急。</li>
+</ul>
+
+<h3>5.8.3 usart.c：串口配置</h3>
+<span class="codefile">Core/Src/usart.c（MX_USART1_UART_Init 摘录）</span>
+<pre><code>huart1.Instance = USART1;
+huart1.Init.BaudRate = 115200;
+huart1.Init.WordLength = UART_WORDLENGTH_8B;
+huart1.Init.StopBits = UART_STOPBITS_1;
+huart1.Init.Parity = UART_PARITY_NONE;
+huart1.Init.Mode = UART_MODE_TX_RX;
+huart1.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+huart1.Init.OverSampling = UART_OVERSAMPLING_16;</code></pre>
+<p>这就是串口助手里要填的同款参数：<strong>115200 波特率、8 数据位、1 停止位、无校验、收发都开</strong>，俗称 "115200-8-N-1"。MspInit 里把 PA9/PA10 配成复用功能 AF7（USART1 的 TX/RX）。printf 的字就是从这里一个个蹦到电脑上的。</p>
+
+<h3>5.8.4 gpio.c：LED 与按键引脚</h3>
+<span class="codefile">Core/Src/gpio.c（MX_GPIO_Init 摘录）</span>
+<pre><code>/*Configure GPIO pin Output Level */
+HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, GPIO_PIN_SET);
+
+/*Configure GPIO pin : LED_Pin */
+GPIO_InitStruct.Pin = LED_Pin;
+GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+GPIO_InitStruct.Pull = GPIO_NOPULL;
+GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+HAL_GPIO_Init(LED_GPIO_Port, &amp;GPIO_InitStruct);
+
+/*Configure GPIO pin : KEY_Pin */
+GPIO_InitStruct.Pin = KEY_Pin;
+GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING_FALLING;
+GPIO_InitStruct.Pull = GPIO_NOPULL;
+HAL_GPIO_Init(KEY_GPIO_Port, &amp;GPIO_InitStruct);
+
+/* EXTI interrupt init*/
+HAL_NVIC_SetPriority(EXTI0_IRQn, 5, 0);
+HAL_NVIC_EnableIRQ(EXTI0_IRQn);</code></pre>
+<ul>
+  <li>PC13（LED）：推挽输出（OUTPUT_PP），上电先写高电平——BlackPill 的 LED 是低电平点亮，写高 = 初始熄灭。</li>
+  <li>PA0（KEY）：<code>GPIO_MODE_IT_RISING_FALLING</code> 双边沿外部中断模式（按下、松开都会触发），中断优先级也是 5。<strong>再次提醒：生效代码用的是任务轮询，这个中断留着但没派上用场</strong>（回调在 key_task.c 的 #if 0 分支里）。</li>
+</ul>
+
+<h2>5.9 stm32f4xx_it.c：中断入口与 HAL 回调链</h2>
+<p>当中断发生时，CPU 根据"中断向量表"跳到固定名字的函数，这些函数就集中在本文件。和我们有关的三个：</p>
+<span class="codefile">Core/Src/stm32f4xx_it.c（三个相关中断）</span>
+<pre><code>extern DMA_HandleTypeDef hdma_adc1;
+extern TIM_HandleTypeDef htim1;
+
+void EXTI0_IRQHandler(void)
+{
+  HAL_GPIO_EXTI_IRQHandler(KEY_Pin);
+}
+
+void TIM1_UP_TIM10_IRQHandler(void)
+{
+  HAL_TIM_IRQHandler(&amp;htim1);
+}
+
+void DMA2_Stream0_IRQHandler(void)
+{
+  HAL_DMA_IRQHandler(&amp;hdma_adc1);
+}</code></pre>
+<p>它们都只做一件事：<strong>把活儿转交给 HAL 的通用处理函数</strong>。HAL 内部查标志、清标志，然后回调用户函数。三条回调链：</p>
+<table>
+  <tr><th>中断源</th><th>链路</th><th>最终干活的用户代码</th></tr>
+  <tr><td>DMA2 Stream0（ADC 数据搬完）</td><td>DMA2_Stream0_IRQHandler → HAL_DMA_IRQHandler →（DMA 句柄里登记的 XferCpltCallback）→ <strong>HAL_ADC_ConvCpltCallback</strong></td><td><code>APP/adc_and_dma.c:24</code>：xTaskNotifyFromISR 唤醒 dma_handler</td></tr>
+  <tr><td>EXTI0（PA0 按键沿）</td><td>EXTI0_IRQHandler → HAL_GPIO_EXTI_IRQHandler → <strong>HAL_GPIO_EXTI_Callback</strong>（HAL 库里是 __weak 空实现）</td><td>本工程生效代码未重写它（key_task.c 里那个在 #if 0 中），所以按键中断"空转"</td></tr>
+  <tr><td>TIM1 更新（HAL 心跳）</td><td>TIM1_UP_TIM10_IRQHandler → HAL_TIM_IRQHandler → <strong>HAL_TIM_PeriodElapsedCallback</strong></td><td><code>Core/Src/main.c:178</code>：调 HAL_IncTick() 给 HAL 时钟加 1ms</td></tr>
+</table>
+<div class="tip">HAL 的套路：每个外设事件都留一个 <code>__weak</code>（可被覆盖的）回调函数。你要响应事件，就在自己的代码里<strong>重写同名函数</strong>——比如 adc_and_dma.c 重写了 HAL_ADC_ConvCpltCallback。链接器会优先用你的版本。</div>
+
+<h2>5.10 FreeRTOSConfig.h：内核配置开关</h2>
+<p>这是 FreeRTOS 的"总开关面板"，每个宏都是编译期内嵌进内核的。挑 8 个和本项目最相关的：</p>
+<span class="codefile">Core/Inc/FreeRTOSConfig.h（关键宏摘录）</span>
+<pre><code>#define configUSE_PREEMPTION                     1
+#define configTICK_RATE_HZ                       ((TickType_t)1000)
+#define configMAX_PRIORITIES                     ( 56 )
+#define configMINIMAL_STACK_SIZE                 ((uint16_t)128)
+#define configTOTAL_HEAP_SIZE                    ((size_t)15360)
+#define configUSE_MUTEXES                        1
+#define configUSE_RECURSIVE_MUTEXES              1
+#define configUSE_COUNTING_SEMAPHORES            1
+#define configSUPPORT_STATIC_ALLOCATION          1
+#define configSUPPORT_DYNAMIC_ALLOCATION         1
+#define configUSE_TIMERS                         1
+#define configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY 5
+#define INCLUDE_xQueueGetMutexHolder             1</code></pre>
+<table>
+  <tr><th>宏</th><th>值</th><th>白话解释</th></tr>
+  <tr><td><code>configUSE_PREEMPTION</code></td><td>1</td><td><strong>抢占式调度</strong>：高优先级任务一旦就绪，立刻把低优先级任务从 CPU 上拽下来。第 8 章"抢锁故事"全靠它。</td></tr>
+  <tr><td><code>configTICK_RATE_HZ</code></td><td>1000</td><td>系统节拍 1ms 一次。vTaskDelay(20) 就是睡 20ms，pdMS_TO_TICKS 换算也基于它。</td></tr>
+  <tr><td><code>configMAX_PRIORITIES</code></td><td>56</td><td>优先级可用 0~55，数字越大优先级越高。defaultTask 的 24 才没越界。</td></tr>
+  <tr><td><code>configUSE_MUTEXES</code></td><td>1</td><td><strong>启用互斥锁</strong>！没有它，xSemaphoreCreateMutex 编译都过不了。互斥锁的"优先级继承"功能也随它一起生效。本项目的题眼。</td></tr>
+  <tr><td><code>configUSE_RECURSIVE_MUTEXES</code></td><td>1</td><td>允许递归互斥锁（同一任务可重复拿同一把锁，本项目没用到）。</td></tr>
+  <tr><td><code>configUSE_COUNTING_SEMAPHORES</code></td><td>1</td><td>启用计数信号量（本项目没用，上个例子 Binary 用的是二值信号量，不需要此宏）。</td></tr>
+  <tr><td><code>configTOTAL_HEAP_SIZE</code></td><td>15360</td><td>FreeRTOS 动态内存池 15KB。xTaskCreate 的任务栈/控制块、xSemaphoreCreateMutex 的锁都从这里分（heap_4 算法）。</td></tr>
+  <tr><td><code>configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY</code></td><td>5</td><td>中断优先级数值 ≥5 的中断里才允许调 FromISR API。所以 dma.c、gpio.c 都把中断设成 5——不是随手填的！</td></tr>
+  <tr><td><code>INCLUDE_xQueueGetMutexHolder</code></td><td>1</td><td>允许查询"当前谁持有互斥锁"，调试死锁时有用。</td></tr>
+</table>
+<p>另外 <code>configSUPPORT_STATIC_ALLOCATION = 1</code> 和 <code>configSUPPORT_DYNAMIC_ALLOCATION = 1</code> 同时打开，所以工程里既能用静态创建（key/led 任务、key_queue）也能用动态创建（adc/dma 任务、互斥锁）——两种风格同框，正好对照学习。</p>
+
+<!-- ==================== 6 任务分配与调度 ==================== -->
+<h1>6. 任务分配与调度</h1>
+
+<h2>6.1 任务清单</h2>
+<table>
+  <tr><th>任务名</th><th>入口函数</th><th>创建方式</th><th>优先级</th><th>栈大小</th><th>职责</th><th>阻塞在哪个 API</th></tr>
+  <tr><td>dma app</td><td><code>dma_handler</code>（adc_and_dma.c:33）</td><td>xTaskCreate（动态）</td><td><strong>2</strong></td><td>0x200 字 ≈ 2KB</td><td>启动 ADC+DMA、等搬完门铃、双缓冲换格、缓冲满时等消费并过"锁检查点"</td><td><code>xTaskNotifyWait</code>（等 BIT_DMA / CONSUMING）、<code>xSemaphoreTake</code></td></tr>
+  <tr><td>adc app</td><td><code>adc_app</code>（adc_and_dma.c:83）</td><td>xTaskCreate（动态）</td><td>1</td><td>0x200 字 ≈ 2KB</td><td>等"有货"通知、持锁读格子并 log_d 打印、销账还锁</td><td><code>xTaskNotifyWait</code>、<code>xSemaphoreTake</code></td></tr>
+  <tr><td>key_reader</td><td><code>key_reader</code>（key_task.c:64）</td><td>xTaskCreateStatic（静态）</td><td>1</td><td>0x200 字 ≈ 2KB</td><td>20ms 轮询 PA0、消抖、边沿检测、printf + 发队列</td><td><code>vTaskDelay</code>（每圈 20ms）</td></tr>
+  <tr><td>led_hander</td><td><code>led_hander</code>（led_task.c:6）</td><td>xTaskCreateStatic（静态）</td><td>1</td><td>0x200 字 ≈ 2KB</td><td>死等按键队列，收到"按下"翻转 PC13</td><td><code>xQueueReceive</code>（portMAX_DELAY）</td></tr>
+  <tr><td>defaultTask</td><td><code>StartDefaultTask</code>（freertos.c:117）</td><td>osThreadNew（CMSIS 动态）</td><td>24（osPriorityNormal）</td><td>512 字节</td><td>空转（CubeMX 占位）</td><td><code>osDelay(1)</code></td></tr>
+  <tr><td>Tmr Svc</td><td><code>prvTimerTask</code>（内核 timers.c）</td><td>内核自动创建</td><td>2（configTIMER_TASK_PRIORITY）</td><td>256 字</td><td>软件定时器后台（本项目没用软件定时器，它一直在睡）</td><td>内核定时器队列</td></tr>
+  <tr><td>IDLE</td><td><code>prvIdleTask</code>（内核 tasks.c）</td><td>内核自动创建</td><td>0（最低）</td><td>128 字</td><td>没人干活时兜底空转、回收被删任务的内存</td><td>不阻塞（永远就绪）</td></tr>
+</table>
+<div class="note">再次强调 FreeRTOS 的优先级方向：<strong>数字越大，优先级越高</strong>（和中断优先级"数字越小越紧急"正好相反，别记混）。所以真正"说了算"的顺序是：defaultTask(24) &gt; dma_handler(2) = Tmr Svc(2) &gt; adc_app/key_reader/led_hander(1) &gt; IDLE(0)。好在 defaultTask 每 1ms 只醒一瞬间就继续睡，实际占 CPU 极少。</div>
+
+<h2>6.2 FreeRTOS 调度扫盲</h2>
+<p><strong>大白话——调度器</strong>：单片机只有一个 CPU 核，却要让 7 个任务"同时"运行，靠的是调度器这个"班主任"：它让学生们轮流用讲台，切换速度快到（毫秒级）你感觉大家都在同时干。规则有两条：</p>
+<ul>
+  <li><strong>抢占式（Preemption）</strong>：vip 来了立刻让座。只要一个<strong>更高优先级</strong>的任务变成"可以运行"（比如它等的中断来了），当前任务马上被换下，哪怕它才跑了一半。本项目 <code>configUSE_PREEMPTION = 1</code>。</li>
+  <li><strong>时间片（Tick）</strong>：同优先级的任务，班主任每 1ms（一次 Tick 中断）看一眼，轮换着来，谁也不独占。</li>
+</ul>
+<p><strong>大白话——任务四种状态</strong>：一个任务在任一时刻必定处于以下状态之一：</p>
+<ul>
+  <li><strong>运行态（Running）</strong>：正在讲台上（占用 CPU）。单核 MCU 同一时刻只有一个。</li>
+  <li><strong>就绪态（Ready）</strong>：排到队了、随时可以上，就等班主任点名。</li>
+  <li><strong>阻塞态（Blocked）</strong>：在"睡觉等某事"——等延时到点（vTaskDelay）、等队列有货（xQueueReceive）、等门铃（xTaskNotifyWait）、等钥匙（xSemaphoreTake 拿不到时）。<strong>睡觉期间完全不占 CPU</strong>，这是 RTOS 高效的根本。</li>
+  <li><strong>挂起态（Suspended）</strong>：被 vTaskSuspend 人为"罚下场"，只能由别的任务 vTaskResume 捞回来。本项目没用到。</li>
+</ul>
+
+<div class="figure">
+<svg width="680" height="330" viewBox="0 0 680 330" xmlns="http://www.w3.org/2000/svg" font-family="WenQuanYi Zen Hei">
+  <defs>
+    <marker id="arr2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0,0 L8,4 L0,8 Z" fill="#555"/>
+    </marker>
+  </defs>
+  <rect x="280" y="20" width="140" height="46" rx="8" fill="#e6f4ea" stroke="#188038" stroke-width="2"/>
+  <text x="350" y="40" font-size="13" text-anchor="middle" fill="#188038" font-weight="bold">运行态 Running</text>
+  <text x="350" y="57" font-size="11" text-anchor="middle" fill="#666">同一时刻只有 1 个</text>
+  <rect x="60" y="140" width="150" height="50" rx="8" fill="#e8f0fe" stroke="#0b5394" stroke-width="2"/>
+  <text x="135" y="161" font-size="13" text-anchor="middle" fill="#0b5394" font-weight="bold">就绪态 Ready</text>
+  <text x="135" y="178" font-size="11" text-anchor="middle" fill="#666">随时可以上</text>
+  <rect x="280" y="140" width="150" height="50" rx="8" fill="#fef7e0" stroke="#f9ab00" stroke-width="2"/>
+  <text x="355" y="161" font-size="13" text-anchor="middle" fill="#b06000" font-weight="bold">阻塞态 Blocked</text>
+  <text x="355" y="178" font-size="11" text-anchor="middle" fill="#666">等延时/队列/通知/锁</text>
+  <rect x="490" y="140" width="150" height="50" rx="8" fill="#f2f2f2" stroke="#888" stroke-width="2"/>
+  <text x="565" y="161" font-size="13" text-anchor="middle" fill="#555" font-weight="bold">挂起态 Suspended</text>
+  <text x="565" y="178" font-size="11" text-anchor="middle" fill="#666">本项目未使用</text>
+  <!-- arrows -->
+  <line x1="200" y1="140" x2="300" y2="66" stroke="#555" stroke-width="1.5" marker-end="url(#arr2)"/>
+  <text x="212" y="95" font-size="11" fill="#555">被调度器选中</text>
+  <line x1="300" y1="80" x2="185" y2="150" stroke="#555" stroke-width="1.5" marker-end="url(#arr2)"/>
+  <text x="150" y="122" font-size="11" fill="#555">被抢占/让出</text>
+  <line x1="350" y1="66" x2="350" y2="136" stroke="#555" stroke-width="1.5" marker-end="url(#arr2)"/>
+  <text x="360" y="105" font-size="11" fill="#555">调用阻塞型 API</text>
+  <line x1="430" y1="150" x2="480" y2="150" stroke="#555" stroke-width="1.5" marker-end="url(#arr2)"/>
+  <text x="436" y="142" font-size="11" fill="#555">vTaskSuspend</text>
+  <line x1="480" y1="176" x2="434" y2="176" stroke="#555" stroke-width="1.5" marker-end="url(#arr2)"/>
+  <text x="440" y="197" font-size="11" fill="#555">vTaskResume</text>
+  <line x1="300" y1="186" x2="160" y2="210" stroke="#555" stroke-width="1.5" marker-end="url(#arr2)"/>
+  <text x="175" y="228" font-size="11" fill="#555">等待的事件发生/超时 → 回到就绪</text>
+  <rect x="60" y="250" width="560" height="64" rx="6" fill="#f6f8fa" stroke="#dde3ea"/>
+  <text x="76" y="272" font-size="11" fill="#222">本项目实例：</text>
+  <text x="76" y="290" font-size="11" fill="#555">adc_app 等 xTaskNotifyWait、led_hander 等 xQueueReceive、key_reader 睡 vTaskDelay、</text>
+  <text x="76" y="306" font-size="11" fill="#555">dma_handler 等不到锁 → 都在阻塞态睡觉；事件一来 → 就绪态排队；优先级最高者 → 运行态。</text>
+</svg>
+<div class="caption">图 2：FreeRTOS 任务状态机（附本项目实例）</div>
+</div>
+
+<h2>6.3 本项目各任务的状态转换分析</h2>
+<ul>
+  <li><strong>led_hander</strong>：99.9% 的时间阻塞在 <code>xQueueReceive</code>。按键消息进队列 → 变就绪 → 优先级 1 里排第一（其余 1 级兄弟此刻大多也在睡）→ 运行一瞬间翻转 LED → 又阻塞。</li>
+  <li><strong>key_reader</strong>：固定节拍：运行（读引脚，几 µs）→ 阻塞 20ms → 就绪 → 运行……状态变化时才多发一条队列消息。</li>
+  <li><strong>adc_app</strong>：阻塞在 <code>xTaskNotifyWait</code> → dma_handler 发"已生产"通知 → 就绪 →（等 dma_handler 睡下后）运行：拿锁、打印、还锁 → 阻塞。打印期间若被 dma_handler 抢占，靠互斥锁+优先级继承保证打印完成（第 7、8 章细讲）。</li>
+  <li><strong>dma_handler</strong>：阻塞在 <code>xTaskNotifyWait</code> 等 BIT_DMA → DMA 中断 FromISR 通知 → 就绪 → 立刻抢占运行（它优先级 2，比 adc_app 高）→ 通知 adc_app、换格、下单 → 阻塞等下一次搬完。缓冲满时多两段阻塞：等 CONSUMING、等锁。</li>
+  <li><strong>defaultTask</strong>：每 1ms 由 osDelay 到期唤醒，凭 24 的超高优先级抢一下 CPU，眨个眼又睡。</li>
+  <li><strong>IDLE</strong>：大家都在睡时的"看门大爷"，反正永远在就绪态垫底。</li>
+</ul>
+
+<h2>6.4 一次 Tick 中断到底发生了什么</h2>
+<p>前面说"调度器每 1ms 看一次"，这个"看一次"的学名叫 <strong>Tick 中断</strong>。它由 Cortex-M 内核里的 SysTick 定时器产生（<span class="filename">FreeRTOSConfig.h:68</span> <code>configTICK_RATE_HZ = 1000</code>，所以 1ms 一次），每次发生做三件事：</p>
+<ol>
+  <li><strong>系统时钟加一</strong>：全局 Tick 计数 +1。<code>vTaskDelay(20)</code> 就是"睡到 Tick 计数再走 20 下"；<code>pdMS_TO_TICKS(20)</code> 在 1000Hz 下正好等于 20。</li>
+  <li><strong>检查"闹钟"有没有到点</strong>：所有因延时/超时睡在阻塞态的任务排在一个"延时名单"上，谁的等待时间到了，就把它挪回就绪态。比如 key_reader 的 20ms 消抖延时，就是这么被准时叫醒的。</li>
+  <li><strong>看看要不要换人</strong>：如果刚醒来的任务里有比当前正在跑的任务<strong>优先级更高</strong>的（或同优先级该轮换了），就触发一次任务切换——把当前任务的"工作现场"（寄存器值）存到它自己的栈里，再从新任务的栈里恢复它的现场。存盘/读盘速度极快，微秒级。</li>
+</ol>
+<div class="note">一个容易混淆的点：本工程里 <strong>HAL 库的心跳不走 SysTick，走 TIM1</strong>（<span class="filename">main.c:178</span> 的 <code>HAL_TIM_PeriodElapsedCallback</code> 里调 <code>HAL_IncTick()</code>）。因为 SysTick 被 FreeRTOS 征用了，CubeMX 自动给 HAL 另找了一个定时器当心跳，两家互不抢。所以"1ms 一次的中断"其实有两个：SysTick（FreeRTOS 的节拍）和 TIM1 更新中断（HAL 的计时）。</div>
+
+<!-- ==================== 7 互斥锁专题 ==================== -->
+<h1>7. 任务间同步专题——互斥锁（Mutex）</h1>
+
+<h2>7.1 是什么：厕所唯一的钥匙</h2>
+<p><strong>大白话</strong>：办公室只有一间厕所、一把钥匙，挂在门口。谁要用厕所，先拿钥匙开门进去，<strong>锁上门慢慢用</strong>；用完出来，把钥匙挂回去。后来的人看到钥匙不在，就在门口排队（阻塞），绝不闯进去。互斥锁（Mutex，Mutual Exclusion，互相排斥）就是这把钥匙：<strong>同一时刻只允许一个任务进入临界区</strong>。</p>
+<p><strong>准确定义</strong>：互斥锁是 FreeRTOS 提供的一种特殊二值信号量，用于保护共享资源。想操作共享资源的任务必须先 <code>xSemaphoreTake</code>（拿锁）成功才能继续，用完必须 <code>xSemaphoreGive</code>（还锁）；拿不到锁的任务进入阻塞态排队等待。</p>
+
+<div class="figure">
+<svg width="680" height="300" viewBox="0 0 680 300" xmlns="http://www.w3.org/2000/svg" font-family="WenQuanYi Zen Hei">
+  <defs>
+    <marker id="arr3" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0,0 L8,4 L0,8 Z" fill="#0b5394"/>
+    </marker>
+    <marker id="arr3r" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0,0 L8,4 L0,8 Z" fill="#c00"/>
+    </marker>
+  </defs>
+  <!-- tasks -->
+  <rect x="30" y="30" width="170" height="60" rx="8" fill="#e6f4ea" stroke="#188038" stroke-width="2"/>
+  <text x="115" y="55" font-size="12" text-anchor="middle" fill="#188038" font-weight="bold">dma_handler（生产者）</text>
+  <text x="115" y="73" font-size="11" text-anchor="middle" fill="#666">优先级 2，想写格子</text>
+  <rect x="30" y="120" width="170" height="60" rx="8" fill="#e8f0fe" stroke="#0b5394" stroke-width="2"/>
+  <text x="115" y="145" font-size="12" text-anchor="middle" fill="#0b5394" font-weight="bold">adc_app（消费者）</text>
+  <text x="115" y="163" font-size="11" text-anchor="middle" fill="#666">优先级 1，读格子+打印</text>
+  <!-- mutex -->
+  <rect x="270" y="75" width="140" height="70" rx="10" fill="#fef7e0" stroke="#f9ab00" stroke-width="2"/>
+  <text x="340" y="102" font-size="13" text-anchor="middle" fill="#b06000" font-weight="bold">互斥锁 g_xMutex</text>
+  <text x="340" y="122" font-size="11" text-anchor="middle" fill="#666">钥匙只有 1 把</text>
+  <text x="340" y="138" font-size="11" text-anchor="middle" fill="#666">adc_and_dma.c:109 创建</text>
+  <!-- shared resource -->
+  <rect x="480" y="55" width="170" height="120" rx="10" fill="#f3e8fd" stroke="#8430ce" stroke-width="2"/>
+  <text x="565" y="80" font-size="13" text-anchor="middle" fill="#8430ce" font-weight="bold">共享资源</text>
+  <rect x="498" y="92" width="134" height="30" rx="4" fill="#fff" stroke="#8430ce"/>
+  <text x="565" y="112" font-size="11" text-anchor="middle" fill="#222">pdata[0]：ADC 缓冲槽 0</text>
+  <rect x="498" y="128" width="134" height="30" rx="4" fill="#fff" stroke="#8430ce"/>
+  <text x="565" y="148" font-size="11" text-anchor="middle" fill="#222">pdata[1]：ADC 缓冲槽 1</text>
+  <!-- arrows -->
+  <line x1="200" y1="60" x2="266" y2="85" stroke="#0b5394" stroke-width="1.5" marker-end="url(#arr3)"/>
+  <text x="205" y="62" font-size="11" fill="#0b5394">写之前 Take（:68）</text>
+  <line x1="200" y1="150" x2="266" y2="125" stroke="#0b5394" stroke-width="1.5" marker-end="url(#arr3)"/>
+  <text x="205" y="150" font-size="11" fill="#0b5394">读之前 Take（:94）</text>
+  <line x1="410" y1="110" x2="476" y2="110" stroke="#c00" stroke-width="2" marker-end="url(#arr3r)"/>
+  <text x="412" y="100" font-size="11" fill="#c00">持锁才准碰</text>
+  <!-- bottom rules -->
+  <rect x="30" y="205" width="620" height="80" rx="6" fill="#f6f8fa" stroke="#dde3ea"/>
+  <text x="46" y="228" font-size="11" fill="#222">规则 1（所有权）：谁 Take 的锁，必须谁 Give——别人不能代还。</text>
+  <text x="46" y="248" font-size="11" fill="#222">规则 2（排他）：adc_app 持锁打印期间，dma_handler 的 Take 必然阻塞（:68），反过来也一样。</text>
+  <text x="46" y="268" font-size="11" fill="#222">规则 3（优先级继承）：低优先级的 adc_app 持锁时，若高优先级的 dma_handler 来等锁，adc_app 临时"借"到优先级 2。</text>
+</svg>
+<div class="caption">图 3：任务与共享资源关系图——两个任务竞争 pdata 双缓冲，互斥锁是唯一的钥匙</div>
+</div>
+
+<h2>7.2 与二值信号量的区别</h2>
+<p>上一个例子（01.ADC_DMA_Binary）用的是二值信号量（Binary Semaphore），这个例子用互斥锁。二者长得几乎一样（Take/Give），但有两个本质区别：</p>
+<table>
+  <tr><th>对比项</th><th>二值信号量</th><th>互斥锁</th></tr>
+  <tr><td>用途</td><td><strong>同步</strong>：A 干完了"通知"B 开始干（中断→任务最常用），像"发球权"</td><td><strong>互斥</strong>：保护共享资源不被同时碰，像"厕所钥匙"</td></tr>
+  <tr><td>所有权</td><td>无：谁都可以 Give（中断里 Give、任务里 Take 是标准玩法）</td><td>有：<strong>谁 Take 谁 Give</strong>，不能代还</td></tr>
+  <tr><td>优先级继承</td><td><strong>没有</strong></td><td><strong>有</strong>（见 7.3）</td></tr>
+  <tr><td>本项目哪里用</td><td>没用（任务通知 xTaskNotify 顶替了它的同步角色）</td><td>保护 pdata 双缓冲</td></tr>
+</table>
+<div class="tip">记忆口诀：<strong>信号量管"接力"，互斥锁管"排队"</strong>。本项目其实两种同步手段都用了：任务通知（轻量接力棒，管"货好了/我开始取了"的时序）+ 互斥锁（管"同一格不能边写边读"的排他）。</div>
+
+<h2>7.3 优先级继承：临时借个"高优先级"</h2>
+<p><strong>先看事故——优先级翻转</strong>：假设低优先级任务 L 拿着锁，高优先级任务 H 醒来要同一把锁，只能排队等 L 用完——这本来合理。可怕的是此时冒出个中优先级任务 M（不要锁）：M 比 L 优先级高，把 L 从 CPU 上挤下去自己跑个没完，L 没法还锁，H 就一直干等。<strong>结果：优先级最高的 H，实际比 M 跑得还晚</strong>——优先级制度形同虚设，这叫"优先级翻转"。</p>
+<p><strong>解决办法——优先级继承</strong>：H 在等锁的那一刻，FreeRTOS 把持锁的 L 的优先级<strong>临时提升</strong>到和 H 一样高："钥匙在你身上，那就先借你 VIP 卡，赶紧用完还锁！"L 借到高优先级后 M 挤不动它，它尽快跑完临界区还锁，还锁瞬间被打回原形，H 立刻拿锁上位。互斥锁自带这个功能（<code>configUSE_MUTEXES = 1</code> 即生效），二值信号量没有。</p>
+<p><strong>本项目的真实案例</strong>：adc_app（优先级 1）持锁打印 pdata[i] 时，dma_handler（优先级 2）恰好走到 <code>xSemaphoreTake(g_xMutex, ...)</code>（adc_and_dma.c:68）拿不到锁而阻塞。这一瞬间 FreeRTOS 自动把 adc_app 提到 2——它和 dma_handler 平起平坐，不会被同为 1 级的 key_reader 等任务干扰，安安稳稳打印完、Give 锁；Give 的一刹那 adc_app 掉回 1，dma_handler 立刻 Take 成功继续下单。整个过程代码里一行都不用写，内核替你做。</p>
+
+<div class="figure">
+<svg width="680" height="300" viewBox="0 0 680 300" xmlns="http://www.w3.org/2000/svg" font-family="WenQuanYi Zen Hei">
+  <defs>
+    <marker id="arr4" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0,0 L8,4 L0,8 Z" fill="#555"/>
+    </marker>
+  </defs>
+  <!-- time axis -->
+  <line x1="90" y1="260" x2="650" y2="260" stroke="#555" stroke-width="1.5" marker-end="url(#arr4)"/>
+  <text x="640" y="278" font-size="11" fill="#555">时间 →</text>
+  <!-- priority scale -->
+  <text x="20" y="80" font-size="11" fill="#555">优先级 2</text>
+  <text x="20" y="170" font-size="11" fill="#555">优先级 1</text>
+  <line x1="90" y1="78" x2="650" y2="78" stroke="#ddd" stroke-dasharray="4 3"/>
+  <line x1="90" y1="168" x2="650" y2="168" stroke="#ddd" stroke-dasharray="4 3"/>
+  <!-- adc_app line -->
+  <text x="95" y="40" font-size="12" fill="#0b5394" font-weight="bold">adc_app（消费者）</text>
+  <line x1="90" y1="168" x2="250" y2="168" stroke="#0b5394" stroke-width="4"/>
+  <line x1="250" y1="168" x2="250" y2="78" stroke="#0b5394" stroke-width="4"/>
+  <line x1="250" y1="78" x2="460" y2="78" stroke="#0b5394" stroke-width="4"/>
+  <line x1="460" y1="78" x2="460" y2="168" stroke="#0b5394" stroke-width="4"/>
+  <line x1="460" y1="168" x2="650" y2="168" stroke="#0b5394" stroke-width="4"/>
+  <text x="300" y="68" font-size="11" fill="#c00">被临时提升到 2（优先级继承）</text>
+  <!-- dma_handler line -->
+  <text x="95" y="212" font-size="12" fill="#188038" font-weight="bold">dma_handler（生产者）</text>
+  <line x1="90" y1="232" x2="250" y2="232" stroke="#bbb" stroke-width="4"/>
+  <line x1="250" y1="232" x2="460" y2="232" stroke="#f9ab00" stroke-width="4"/>
+  <line x1="460" y1="232" x2="600" y2="232" stroke="#188038" stroke-width="4"/>
+  <!-- event markers -->
+  <line x1="250" y1="60" x2="250" y2="255" stroke="#c00" stroke-dasharray="5 3"/>
+  <text x="180" y="252" font-size="11" fill="#c00">①dma_handler 等锁阻塞</text>
+  <line x1="460" y1="60" x2="460" y2="255" stroke="#188038" stroke-dasharray="5 3"/>
+  <text x="415" y="252" font-size="11" fill="#188038">②adc_app 还锁</text>
+  <text x="160" y="160" font-size="11" fill="#0b5394">持锁打印（优先级 1）</text>
+  <text x="600" y="225" font-size="11" fill="#188038">拿锁后运行</text>
+  <text x="300" y="225" font-size="11" fill="#b06000">阻塞等锁中</text>
+  <text x="160" y="185" font-size="11" fill="#666">运行</text>
+  <text x="480" y="185" font-size="11" fill="#666">恢复 1，回到就绪/阻塞</text>
+</svg>
+<div class="caption">图 4：优先级继承示意图——adc_app 持锁期间被"借"到优先级 2，还锁后立刻恢复原级</div>
+</div>
+
+<h2>7.4 三个 API 逐个参数讲</h2>
+<span class="codefile">APP/adc_and_dma.c 中的实际用法（:109 / :68 / :94 / :101 / :69）</span>
+<pre><code>g_xMutex = xSemaphoreCreateMutex();
+xSemaphoreTake(g_xMutex, portMAX_DELAY);
+xSemaphoreGive(g_xMutex);</code></pre>
+<ul>
+  <li><code>SemaphoreHandle_t xSemaphoreCreateMutex(void)</code>：<strong>造钥匙</strong>。无参数，返回锁的句柄；NULL = 失败（堆不够）。新建的锁天生是"可用"状态（钥匙挂在门上），谁先 Take 谁先拿。内存从 FreeRTOS 堆分配（15KB 那个池子）。</li>
+  <li><code>xSemaphoreTake(句柄, 等待时间)</code>：<strong>拿钥匙</strong>。
+    <ul>
+      <li>参数 1 <code>g_xMutex</code>：拿哪把锁。</li>
+      <li>参数 2 <code>portMAX_DELAY</code>：拿不到要等多久。portMAX_DELAY = 永久排队（钥匙不回来我就睡到天荒地老）；也可以填具体节拍数如 <code>pdMS_TO_TICKS(50)</code>（等 50ms 还没等到就放弃，函数返回 pdFALSE）；填 0 = 看一眼没有立刻走人。</li>
+      <li>返回值 pdTRUE = 拿到锁；pdFALSE = 超时没拿到。<strong>本项目没检查返回值</strong>——因为永久等待，返回时一定是拿到了。</li>
+    </ul>
+  </li>
+  <li><code>xSemaphoreGive(句柄)</code>：<strong>还钥匙</strong>。互斥锁必须由持锁任务本人还（这是和二值信号量的区别）。还锁瞬间：若有人排队，队首任务被唤醒；若持锁时被"借"过高优先级，此刻打回原形。</li>
+</ul>
+<div class="warn">互斥锁的 Take/Give <strong>不能在中断里用</strong>（它没有 FromISR 版本——中断里"睡觉等锁"这种事本身就讲不通）。本项目中断（HAL_ADC_ConvCpltCallback）里只用 xTaskNotifyFromISR 发通知，守规矩。</div>
+
+<h2>7.5 本项目互斥锁保护什么、代码在哪里</h2>
+<table>
+  <tr><th>位置</th><th>代码</th><th>作用</th></tr>
+  <tr><td>adc_and_dma.c:109</td><td><code>g_xMutex = xSemaphoreCreateMutex();</code></td><td>调度器启动前创建互斥锁</td></tr>
+  <tr><td>adc_and_dma.c:94</td><td><code>xSemaphoreTake(g_xMutex, portMAX_DELAY);</code></td><td>adc_app 开始"读格子+打印"前拿锁</td></tr>
+  <tr><td>adc_and_dma.c:101</td><td><code>xSemaphoreGive(g_xMutex);</code></td><td>adc_app 打印完、销账后还锁</td></tr>
+  <tr><td>adc_and_dma.c:68</td><td><code>xSemaphoreTake(g_xMutex, portMAX_DELAY);</code></td><td>dma_handler 覆盖格子前的"检查点"：拿到才证明消费者打完收工</td></tr>
+  <tr><td>adc_and_dma.c:69</td><td><code>xSemaphoreGive(g_xMutex);</code></td><td>检查完毕立刻还锁（拿了就走，纯当"独木桥"用）</td></tr>
+</table>
+<p><strong>保护的共享资源</strong>：<code>pdata</code> 指向的双缓冲（pdata[0]、pdata[1]）的"读写排他权"。临界区 = adc_and_dma.c 第 95~100 行（adc_app 持锁期间：发 CONSUMING 通知、log_d 打印 pdata[i]、清 PRODUCED 位）。dma_handler 侧不长时间持锁，只把 Take 当"放行闸门"用。</p>
+
+<!-- ==================== 8 整机运行详细分析 ==================== -->
+<h1>8. 整机运行详细分析</h1>
+
+<h2>8.1 上电启动流程逐步讲</h2>
+<div class="figure">
+<svg width="620" height="640" viewBox="0 0 620 640" xmlns="http://www.w3.org/2000/svg" font-family="WenQuanYi Zen Hei">
+  <defs>
+    <marker id="arr5" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0,0 L8,4 L0,8 Z" fill="#0b5394"/>
+    </marker>
+  </defs>
+  <rect x="180" y="10" width="260" height="34" rx="6" fill="#f2f2f2" stroke="#888"/>
+  <text x="310" y="32" font-size="12" text-anchor="middle" fill="#222">上电复位 → 启动文件 Reset_Handler</text>
+  <line x1="310" y1="44" x2="310" y2="58" stroke="#0b5394" stroke-width="1.5" marker-end="url(#arr5)"/>
+  <rect x="180" y="62" width="260" height="34" rx="6" fill="#f2f2f2" stroke="#888"/>
+  <text x="310" y="84" font-size="12" text-anchor="middle" fill="#222">SystemInit() → 进入 main()（main.c:69）</text>
+  <line x1="310" y1="96" x2="310" y2="110" stroke="#0b5394" stroke-width="1.5" marker-end="url(#arr5)"/>
+  <rect x="180" y="114" width="260" height="34" rx="6" fill="#fef7e0" stroke="#f9ab00"/>
+  <text x="310" y="136" font-size="12" text-anchor="middle" fill="#222">HAL_Init()：HAL 库底层初始化</text>
+  <line x1="310" y1="148" x2="310" y2="162" stroke="#0b5394" stroke-width="1.5" marker-end="url(#arr5)"/>
+  <rect x="180" y="166" width="260" height="34" rx="6" fill="#fef7e0" stroke="#f9ab00"/>
+  <text x="310" y="188" font-size="12" text-anchor="middle" fill="#222">SystemClock_Config()：25MHz→100MHz</text>
+  <line x1="310" y1="200" x2="310" y2="214" stroke="#0b5394" stroke-width="1.5" marker-end="url(#arr5)"/>
+  <rect x="180" y="218" width="260" height="34" rx="6" fill="#fef7e0" stroke="#f9ab00"/>
+  <text x="310" y="240" font-size="12" text-anchor="middle" fill="#222">MX_GPIO/DMA/USART1/ADC1_Init()</text>
+  <line x1="310" y1="252" x2="310" y2="266" stroke="#0b5394" stroke-width="1.5" marker-end="url(#arr5)"/>
+  <rect x="180" y="270" width="260" height="34" rx="6" fill="#e6f4ea" stroke="#188038"/>
+  <text x="310" y="292" font-size="12" text-anchor="middle" fill="#222">osKernelInitialize()：内核初始化</text>
+  <line x1="310" y1="304" x2="310" y2="318" stroke="#0b5394" stroke-width="1.5" marker-end="url(#arr5)"/>
+  <rect x="120" y="322" width="380" height="60" rx="6" fill="#e8f0fe" stroke="#0b5394" stroke-width="2"/>
+  <text x="310" y="345" font-size="12" text-anchor="middle" fill="#0b5394" font-weight="bold">MX_FREERTOS_Init() → app_main_init()</text>
+  <text x="310" y="364" font-size="11" text-anchor="middle" fill="#555">key_task_init → led_task_init → elog_app_init → adc_and_dma_init</text>
+  <line x1="310" y1="382" x2="310" y2="396" stroke="#0b5394" stroke-width="1.5" marker-end="url(#arr5)"/>
+  <rect x="180" y="400" width="260" height="34" rx="6" fill="#e8f0fe" stroke="#0b5394"/>
+  <text x="310" y="422" font-size="12" text-anchor="middle" fill="#222">osThreadNew()：创建 defaultTask</text>
+  <line x1="310" y1="434" x2="310" y2="448" stroke="#0b5394" stroke-width="1.5" marker-end="url(#arr5)"/>
+  <rect x="180" y="452" width="260" height="34" rx="6" fill="#e6f4ea" stroke="#188038" stroke-width="2"/>
+  <text x="310" y="474" font-size="12" text-anchor="middle" fill="#188038" font-weight="bold">osKernelStart()：调度器开跑！</text>
+  <line x1="310" y1="486" x2="310" y2="500" stroke="#0b5394" stroke-width="1.5" marker-end="url(#arr5)"/>
+  <rect x="40" y="504" width="540" height="126" rx="6" fill="#f6f8fa" stroke="#dde3ea"/>
+  <text x="56" y="526" font-size="11" fill="#222">各任务"首轮运行"（顺序由优先级决定，均为登记后首次被调度）：</text>
+  <text x="56" y="546" font-size="11" fill="#555">dma_handler（2）：malloc 双缓冲 → 启动第一次 HAL_ADC_Start_DMA → 阻塞等门铃</text>
+  <text x="56" y="564" font-size="11" fill="#555">adc_app（1）：阻塞等"已生产"通知　　key_reader（1）：开始 20ms 轮询循环</text>
+  <text x="56" y="582" font-size="11" fill="#555">led_hander（1）：阻塞等按键队列　　defaultTask（24）：醒一下又睡</text>
+  <text x="56" y="600" font-size="11" fill="#555">≈1µs 后：第一次采样完成 → DMA 中断 → 流水线正式进入永动循环</text>
+</svg>
+<div class="caption">图 5：上电启动流程图（从复位到各任务首轮运行）</div>
+</div>
+<p>关键点再敲一遍黑板：</p>
+<ol>
+  <li><strong>调度器启动前（main 里）</strong>：创建任务、队列、互斥锁只是"登记造册"，没有任何任务真正执行——所以 adc_and_dma_init 里能从容地先建锁、再建任务。</li>
+  <li><strong>调度器启动后（osKernelStart）</strong>：main 函数"退位"，CPU 使用权完全交给调度器。DMA 第一次转换约 1µs 就完成，流水线瞬间进入稳态。</li>
+  <li><strong>EasyLogger 的 elog_start() 在调度器启动前调用</strong>也没问题，因为 RTT 写操作不依赖任务调度；而 elog_port_output_lock 里的临界区在内核未跑时是安全的空操作。</li>
+</ol>
+
+<h2>8.2 场景走查：《抢格子大战》——两个任务和一把锁的故事</h2>
+<p>这是全项目最精妙的一段交互。设定：<strong>生产太快、消费太慢</strong>（log_d 打印比 ADC 采样慢几个数量级），于是双缓冲很快塞满，adc_and_dma.c 第 61 行的 <code>if</code> 成立，dma_handler 进入"等消费"分支。下面按时间线走一遍（行号均指 APP/adc_and_dma.c）：</p>
+<ol>
+  <li><strong>adc_app 抢到先手</strong>：它收到"槽 0、槽 1 都已生产"的通知醒来，for 循环处理槽 0：第 94 行 <code>xSemaphoreTake</code> 成功——<strong>钥匙在 adc_app 手里</strong>。随后第 95 行发 CONSUMING(0)，第 97 行开始慢吞吞地 log_d 打印 pdata[0]。adc_app 处于<strong>运行态（持锁）</strong>。</li>
+  <li><strong>DMA 又搬完一单</strong>：DMA2 Stream0 中断 → HAL_ADC_ConvCpltCallback（:24）→ xTaskNotifyFromISR(BIT_DMA)。dma_handler（优先级 2）被唤醒，<strong>立刻抢占</strong>正在打印的 adc_app（优先级 1）——adc_app 被按了暂停，打印停在半路，<strong>但锁还在它手里</strong>。</li>
+  <li><strong>dma_handler 发现缓冲满了</strong>：它发完"已生产"通知、换格 w_ch 后，一查 adc_app 的通知值：新格子的 PRODUCED 章还在（:61 条件成立）→ 说明旧数据没被消费。于是第 63-65 行 xTaskNotifyWait 等 CONSUMING 暗号——等等，adc_app 刚才打印前已经发过 CONSUMING(0) 了……但注意它等的是<strong>新 w_ch 那一格</strong>的 CONSUMING，adc_app 还没来得及处理那一格。dma_handler 进入<strong>阻塞态</strong>，adc_app 恢复运行继续打印。</li>
+  <li><strong>adc_app 处理第二格</strong>：打印完槽 0（:100 销账、:101 还锁），for 循环到槽 1：:94 再次 Take 成功（钥匙刚挂回去又被它拿到），:95 发 CONSUMING(1)——<strong>这一下把 dma_handler 唤醒了</strong>（它等的正是这个位）。dma_handler 优先级 2，又抢占 adc_app，从 :63 的等待中返回。</li>
+  <li><strong>独木桥对峙</strong>：dma_handler 走到 :68 <code>xSemaphoreTake(g_xMutex, ...)</code>——<strong>锁在 adc_app 手里，拿不到，阻塞</strong>。此刻触发<strong>优先级继承</strong>：adc_app 被临时提到 2，继续它没打完的 log_d（:97）。</li>
+  <li><strong>交钥匙放行</strong>：adc_app 打印完 pdata[1]，:100 清 PRODUCED(1)，:101 <code>xSemaphoreGive</code> 还锁——优先级继承结束，adc_app 掉回 1；dma_handler 的 Take 立刻成功（它继承了锁），:69 顺手 Give 还回去，:76 重新下单 HAL_ADC_Start_DMA，往腾空的格子里装新数据。adc_app 处理完 for 循环，回到 :88 阻塞等下一轮。</li>
+</ol>
+
+<div class="figure">
+<svg width="690" height="360" viewBox="0 0 690 360" xmlns="http://www.w3.org/2000/svg" font-family="WenQuanYi Zen Hei">
+  <!-- lanes -->
+  <text x="10" y="70" font-size="12" fill="#188038" font-weight="bold">dma_handler(2)</text>
+  <text x="10" y="160" font-size="12" fill="#0b5394" font-weight="bold">adc_app(1)</text>
+  <text x="10" y="250" font-size="12" fill="#b06000" font-weight="bold">互斥锁归属</text>
+  <text x="10" y="330" font-size="12" fill="#8430ce" font-weight="bold">RTT 输出</text>
+  <!-- dma_handler lane -->
+  <rect x="120" y="52" width="100" height="26" fill="#f2f2f2" stroke="#bbb"/>
+  <text x="170" y="69" font-size="10" text-anchor="middle" fill="#777">阻塞等BIT_DMA</text>
+  <rect x="220" y="52" width="70" height="26" fill="#e6f4ea" stroke="#188038"/>
+  <text x="255" y="69" font-size="10" text-anchor="middle" fill="#222">运行:查满</text>
+  <rect x="290" y="52" width="130" height="26" fill="#f2f2f2" stroke="#bbb"/>
+  <text x="355" y="69" font-size="10" text-anchor="middle" fill="#777">阻塞等CONSUMING(1)</text>
+  <rect x="420" y="52" width="80" height="26" fill="#fef7e0" stroke="#f9ab00"/>
+  <text x="460" y="69" font-size="10" text-anchor="middle" fill="#b06000">Take阻塞等锁</text>
+  <rect x="500" y="52" width="120" height="26" fill="#e6f4ea" stroke="#188038"/>
+  <text x="560" y="69" font-size="10" text-anchor="middle" fill="#222">拿锁即还,重启DMA</text>
+  <!-- adc_app lane -->
+  <rect x="120" y="142" width="170" height="26" fill="#e8f0fe" stroke="#0b5394"/>
+  <text x="205" y="159" font-size="10" text-anchor="middle" fill="#222">持锁打印槽0/槽1前半</text>
+  <rect x="290" y="142" width="60" height="26" fill="#f2f2f2" stroke="#bbb"/>
+  <text x="320" y="159" font-size="10" text-anchor="middle" fill="#777">被抢占</text>
+  <rect x="350" y="142" width="70" height="26" fill="#e8f0fe" stroke="#0b5394"/>
+  <text x="385" y="159" font-size="10" text-anchor="middle" fill="#222">发CONSUMING</text>
+  <rect x="420" y="142" width="80" height="26" fill="#e8f0fe" stroke="#c00" stroke-width="2"/>
+  <text x="460" y="159" font-size="10" text-anchor="middle" fill="#c00">继承优先级2打印</text>
+  <rect x="500" y="142" width="120" height="26" fill="#f2f2f2" stroke="#bbb"/>
+  <text x="560" y="159" font-size="10" text-anchor="middle" fill="#777">还锁后阻塞等通知</text>
+  <!-- mutex lane -->
+  <rect x="120" y="232" width="300" height="26" fill="#e8f0fe" stroke="#0b5394"/>
+  <text x="270" y="249" font-size="10" text-anchor="middle" fill="#0b5394">adc_app 持有</text>
+  <rect x="420" y="232" width="80" height="26" fill="#e8f0fe" stroke="#0b5394"/>
+  <text x="460" y="249" font-size="10" text-anchor="middle" fill="#0b5394">adc_app 持有</text>
+  <rect x="500" y="232" width="40" height="26" fill="#e6f4ea" stroke="#188038"/>
+  <text x="520" y="249" font-size="10" text-anchor="middle" fill="#188038">dma</text>
+  <rect x="540" y="232" width="80" height="26" fill="#f6f8fa" stroke="#dde3ea"/>
+  <text x="580" y="249" font-size="10" text-anchor="middle" fill="#777">空闲</text>
+  <!-- RTT lane -->
+  <rect x="120" y="312" width="300" height="26" fill="#f3e8fd" stroke="#8430ce"/>
+  <text x="270" y="329" font-size="10" text-anchor="middle" fill="#8430ce">D/NO_TAG ... buffer 0/1, adc code is N（完整行）</text>
+  <rect x="420" y="312" width="200" height="26" fill="#f3e8fd" stroke="#8430ce"/>
+  <text x="520" y="329" font-size="10" text-anchor="middle" fill="#8430ce">buffer 1 打印补完（无断字）</text>
+  <!-- event lines -->
+  <line x1="220" y1="40" x2="220" y2="345" stroke="#c00" stroke-dasharray="4 3"/>
+  <text x="205" y="30" font-size="11" fill="#c00">①DMA中断</text>
+  <line x1="420" y1="40" x2="420" y2="345" stroke="#c00" stroke-dasharray="4 3"/>
+  <text x="360" y="30" font-size="11" fill="#c00">②CONSUMING唤醒</text>
+  <line x1="500" y1="40" x2="500" y2="345" stroke="#188038" stroke-dasharray="4 3"/>
+  <text x="478" y="30" font-size="11" fill="#188038">③Give还锁</text>
+</svg>
+<div class="caption">图 6："抢锁"运行时序图——三个泳道看清 take 成功、抢占、等锁阻塞、优先级继承、归还放行</div>
+</div>
+
+<h2>8.3 如果去掉互斥锁，会发生什么</h2>
+<p>把 :94/:101（adc_app 的 Take/Give）和 :68/:69（dma_handler 的 Take/Give）注释掉，只靠任务通知同步，流程表面上还能跑——但留下一个竞态窗口：</p>
+<ol>
+  <li>adc_app 打印 <code>log_d("buffer %d, adc code is %d", i, pdata[i])</code> 这行很耗时（格式化 + RTT 写入）。</li>
+  <li>此时 adc_app 早已（:95）发出 CONSUMING(i)，dma_handler 被唤醒后<strong>没有任何东西拦它</strong>，直接走到 :76 重启 DMA——新数据开始往 pdata[i] 里灌。</li>
+  <li>pdata[i] 只有 4 字节，DMA 写一次就是一整个新值。adc_app 打印语句里读取 pdata[i] 的瞬间，如果恰好赶在 DMA 写入之后，<strong>打印出来的就是"下一轮的值"，却被冠以"上一轮的槽位序号"</strong>——日志里会出现莫名跳变的数（比如电位器没动，值却在相邻两行之间大幅抖动）。</li>
+  <li>更微妙的是：这类 bug 时有时无，取决于抢占恰好落在哪条指令之间——这正是竞态最恶心的地方：<strong>测试时好好的，现场偶尔抽风</strong>。</li>
+</ol>
+<p>互斥锁消灭这个窗口的原理：adc_app 把"读 pdata[i] + 打印 + 销账"打包进持锁区间（:94~:101），dma_handler 的 :68 Take 必须等这个包结束才能通过。<strong>注意：本例中任务通知负责"先后次序"（先消费后覆盖），互斥锁负责"不可分割"（消费动作中途不被覆盖打断），两者是互补关系</strong>——这也是理解真实项目的关键： rarely 只靠一把锁打天下，通常是通知/队列管时序、锁管排他。</p>
+
+<h2>8.4 ADC 采集到日志输出的完整数据通路</h2>
+<p>把整条链路串起来走一遍（一次采样的一生）：</p>
+<ol>
+  <li><strong>下单</strong>：dma_handler 调 <code>HAL_ADC_Start_DMA(&amp;hadc1, &amp;pdata[w_ch], 1)</code>（adc_and_dma.c:45 或 :76）。</li>
+  <li><strong>采样</strong>：ADC1 对 PA1 电压采样约 0.6µs，得到 12 位数字（0~4095），放进 ADC 数据寄存器。</li>
+  <li><strong>搬运</strong>：DMA2 Stream0 把这个数从数据寄存器搬到内存 <code>pdata[w_ch]</code>（搬运工自动干活，CPU 无感）。</li>
+  <li><strong>按门铃</strong>：搬完触发 DMA2_Stream0 中断 → <code>DMA2_Stream0_IRQHandler</code>（stm32f4xx_it.c:194）→ HAL_DMA_IRQHandler → <code>HAL_ADC_ConvCpltCallback</code>（adc_and_dma.c:24）→ <code>xTaskNotifyFromISR(g_dma_handle, BIT_DMA, ...)</code>。</li>
+  <li><strong>生产者签收</strong>：dma_handler 从 <code>xTaskNotifyWait</code>（:52）醒来，给 adc_app 发"PRODUCED(w_ch)"通知（:56），换格，视情况等消费/过锁检查点，然后再次下单。</li>
+  <li><strong>消费者上工</strong>：adc_app 从 <code>xTaskNotifyWait</code>（:88）醒来 → <code>xSemaphoreTake</code>（:94）→ 通知生产者"我开始消费"（:95）→ <code>log_d</code> 打印 pdata[i]（:97）。</li>
+  <li><strong>日志上路</strong>：log_d → EasyLogger 按 DEBUG 格式拼好"级别/TAG/文件/函数/行号/内容"一整行 → <code>elog_port_output</code>（elog_port.c:64）→ <code>SEGGER_RTT_Write(0, log, size)</code> 写入 RTT 通道 0 的内存环形缓冲。</li>
+  <li><strong>到电脑</strong>：J-Link 调试器在后台读取这块内存，RTT Viewer 上显示出绿色的一行：<code>D/NO_TAG (.../adc_and_dma.c:97) buffer 0, adc code is 1723</code>。</li>
+  <li><strong>销账</strong>：adc_app 清 PRODUCED 位（:100）、<code>xSemaphoreGive</code>（:101），等下一批货。</li>
+</ol>
+<div class="tip">整条链路上 CPU 只在"下单、签收、打印"时出场，采样和搬运全是硬件自理。这就是"ADC + DMA"组合的价值：采样率高达几十上百万次每秒时 CPU 也稳如老狗。</div>
+
+<h2>8.5 细节与瑕疵放大镜（读代码就要读出这些）</h2>
+<p>教学代码以"讲清原理"为先，有些地方并不完美。把它们挑出来，比背一百条理论更涨功力：</p>
+<ol>
+  <li><strong>r_ch 是个"幽灵变量"</strong>：<span class="filename">adc_and_dma.c:22</span> 定义了 <code>uint8_t w_ch = 0, r_ch = 0;</code>，但全文只有 w_ch 在用，r_ch（读通道）从未出现——因为消费者 adc_app 是用 for 循环扫两个格子的 PRODUCED 位来找活的，不需要记"读通道"。这是作者留下的冗余变量，知道即可，别学。</li>
+  <li><strong>按键外部中断在"空转"</strong>：gpio.c 把 PA0 配成了双边沿中断并打开了 EXTI0（优先级 5），<span class="filename">stm32f4xx_it.c:166</span> 也有 <code>EXTI0_IRQHandler</code>；但生效代码（key_task.c 的 <code>#else</code> 分支）用的是任务轮询，中断回调 <code>HAL_GPIO_EXTI_Callback</code> 只在被 <code>#if 0</code> 关掉的旧方案里定义。证据：编译产物 <span class="filename">MDK-ARM/Project/Project.map</span> 里 <code>HAL_GPIO_EXTI_Callback</code> 链接到的是 <code>stm32f4xx_hal_gpio.o</code> 里的 __weak 空实现（2 字节空函数）。结论：按键每按一次其实都会触发一次"白跑一趟"的中断——功能上无害，但属于配置与代码没对齐的小瑕疵。</li>
+  <li><strong>printf 没有锁保护</strong>：key_task.c 里的 <code>printf("key down\r\n")</code> 走的是 fputc → 串口逐字节发送，全程没有任何互斥保护。好在目前只有 key_reader 一个任务用 printf，没人跟它抢，所以没事；而 ADC 日志走的 EasyLogger 内部自带临界区锁（<span class="filename">elog_port.c:73-82</span> 的 <code>taskENTER_CRITICAL</code>），天然防交织。<strong>如果哪天两个任务都 printf，输出就会搅在一起</strong>——那时候就该给 printf 也配一把互斥锁了。</li>
+  <li><strong>pdata 没加 volatile</strong>：pdata 指向的内存是被 DMA 硬件"背着 CPU"改写的，教科书做法应声明为 <code>volatile uint32_t*</code>，防止编译器把"每次都一样的读"优化掉。本例能正常工作，是因为每次读 pdata[i] 前都重新走了一遍函数调用链（log_d 的参数求值会真实读内存），风险被巧合规避——正式项目里请老老实实加 volatile。</li>
+  <li><strong>"采样率"其实由任务节拍决定</strong>：ADC 单次转换只要约 0.6µs，但因为 DMA 是普通模式、每采一个数都要 dma_handler 任务醒来重新下单，真实采样节奏 = 任务通知 + 调度 + 打印的总耗时，大约每毫秒几个到几十个。想要真高速采样，得换 DMA 循环模式 + 半满/全满中断（上一个例子 02-01 的思路）。</li>
+  <li><strong>log_d("get mutex %d ok", w_ch) 的文案有迷惑性</strong>（<span class="filename">adc_and_dma.c:44</span>）：这句话出现在第一次启动 DMA 之前，彼时根本没有拿锁动作，只是作者随手留的调试输出。读别人代码时遇到"名不副实"的日志很正常，以代码实际行为为准。</li>
+</ol>
+
+<h2>8.6 四大同步/通信手段横向对比（本项目全用上了）</h2>
+<p>读完全文你会发现，这个 123 行的小工程居然把 FreeRTOS 最常用的四套机制全用上了。一张表收个尾：</p>
+<table>
+  <tr><th>机制</th><th>大白话</th><th>擅长</th><th>本项目用在哪</th></tr>
+  <tr><td>队列 Queue</td><td>公共传送带/留言箱，能存多条带数据的 message</td><td>任务↔任务传数据、需要排队缓冲</td><td>key_queue：按键消息（key_task.c:12 创建）</td></tr>
+  <tr><td>任务通知 Notification</td><td>指定任务的专属门铃/盖章留言板（32 位）</td><td>中断→任务、任务→任务的轻量事件标志</td><td>BIT_DMA / PRODUCED / CONSUMING 三类暗号（adc_and_dma.c 全文）</td></tr>
+  <tr><td>互斥锁 Mutex</td><td>厕所唯一的钥匙，带所有权和优先级继承</td><td>保护共享资源，临界区排他</td><td>g_xMutex 保护 pdata 双缓冲（adc_and_dma.c:109）</td></tr>
+  <tr><td>临界区 Critical Section</td><td>短暂关中断的"全城戒严"</td><td>极短（几条指令）的共享访问</td><td>EasyLogger 输出保护（elog_port.c:74）</td></tr>
+</table>
+<p>老手的选型直觉：</p>
+<ul>
+  <li>要<strong>排队、带数据</strong> → 队列；</li>
+  <li>只<strong>传个事件/标志</strong>、尤其从中断里发 → 任务通知（最快最省 RAM）；</li>
+  <li>共享资源<strong>怕被同时碰</strong>、临界区较长 → 互斥锁；</li>
+  <li>共享访问<strong>只有几条指令</strong>、连中断也要一起防 → 临界区。</li>
+</ul>
+<div class="tip">注意一个分工细节：ADC 流水线里"先后次序"（先消费完再覆盖）是<strong>任务通知</strong>负责的；"不可分割"（打印中途不被 DMA 抢写）是<strong>互斥锁</strong>负责的。两种机制各管一段、互补协作——真实项目里极少只靠一把锁打天下，通常都是"通知/队列管时序、锁管排他"的组合拳。</div>
+
+<!-- ==================== 9 知识点清单 ==================== -->
+<h1>9. 知识点清单</h1>
+<p>全文涉及的知识点一网打尽：每条一句大白话，并标明在本项目的哪个文件用到了它。复习时照着这张表逐条自问自答即可。</p>
+<table>
+  <tr><th>#</th><th>知识点</th><th>一句话大白话</th><th>本项目哪里用到</th></tr>
+  <tr><td>1</td><td>ADC 模数转换</td><td>把 0~3.3V 电压变成 0~4095 的数字，单片机的"温度计"。</td><td>adc.c 配置 ADC1 通道 1（PA1），12 位单次转换</td></tr>
+  <tr><td>2</td><td>DMA 直接存储器访问</td><td>不占 CPU 的专职搬运工，搬完按门铃（中断）。</td><td>adc.c 里 DMA2 Stream0 配置；搬完触发 DMA2_Stream0_IRQHandler</td></tr>
+  <tr><td>3</td><td>互斥锁 Mutex</td><td>厕所唯一的钥匙：拿到才能用共享资源，用完必须还。</td><td>adc_and_dma.c:109 创建，:94/:101 与 :68/:69 使用</td></tr>
+  <tr><td>4</td><td>优先级继承 / 优先级翻转</td><td>低优先级持锁时自动"借"来等锁者的高优先级，防止被中间任务插队饿死高优先级。</td><td>adc_app(1) 持锁、dma_handler(2) 等锁时自动发生（configUSE_MUTEXES=1 使能）</td></tr>
+  <tr><td>5</td><td>竞态与临界区</td><td>抢着用共享资源结果看运气叫竞态；必须独占执行的那段代码叫临界区。</td><td>pdata 双缓冲读写；临界区 = adc_and_dma.c:95~100</td></tr>
+  <tr><td>6</td><td>二值信号量 vs 互斥锁</td><td>信号量管"接力"（同步），互斥锁管"排队"（互斥）；后者有所有权和优先级继承。</td><td>互斥锁保护 pdata；同步职责由任务通知承担</td></tr>
+  <tr><td>7</td><td>任务通知 Task Notification</td><td>给指定任务的专属门铃/盖章留言板，比队列更轻更快。</td><td>BIT_DMA / PRODUCED / CONSUMING 三类暗号（adc_and_dma.c 全文）</td></tr>
+  <tr><td>8</td><td>双缓冲（乒乓缓冲）</td><td>两个格子轮流用：写这格时读那格，生产消费互不打架。</td><td>pdata[0]/pdata[1] 与 w_ch 翻转（adc_and_dma.c:60）</td></tr>
+  <tr><td>9</td><td>EasyLogger 日志级别与格式</td><td>日志分 6 级（断言~啰嗦），每级可定制输出字段和颜色。</td><td>app_main.c 的 elog_app_init()；elog_cfg.h 配置</td></tr>
+  <tr><td>10</td><td>printf 重定向</td><td>重写底层 fputc，printf 的字就能从串口/RTT 出去。</td><td>retarget.c：fputc → HAL_UART_Transmit + SEGGER_RTT_Write</td></tr>
+  <tr><td>11</td><td>任务调度（抢占/Tick/四状态）</td><td>高优先级随到随上，同级 1ms 轮换；任务在运行/就绪/阻塞/挂起间流转。</td><td>全项目；configUSE_PREEMPTION=1、configTICK_RATE_HZ=1000</td></tr>
+  <tr><td>12</td><td>volatile 与硬件改内存</td><td>被硬件（DMA/中断）在背后修改的变量，要加 volatile 防止编译器"优化没了"。</td><td>pdata 指向的内存被 DMA 写入（本例每次重新启动 DMA 规避了部分风险，严谨写法应加 volatile）</td></tr>
+  <tr><td>13</td><td>队列 Queue</td><td>任务间的传送带/留言箱，生产者塞、消费者取，取不到就睡。</td><td>key_queue：key_reader 发、led_hander 收</td></tr>
+  <tr><td>14</td><td>静态 vs 动态创建</td><td>静态=内存用户自备（编译期确定），动态=从 FreeRTOS 堆分（15KB 池子）。</td><td>静态：key/led 任务与 key_queue；动态：adc/dma 任务、互斥锁</td></tr>
+  <tr><td>15</td><td>模块化编程（APP 分层）</td><td>一个功能一个文件，各暴露 xxx_init()，由 app_main_init 统一装配。</td><td>APP/ 目录四个模块 + app_main.c 装配（freertos.c:75 调用）</td></tr>
+</table>
+<div class="tip">自检三问：①不看代码能说出互斥锁的 Take/Give 分别在 adc_and_dma.c 的哪四行吗（:68/:69/:94/:101）？②能讲清"缓冲满了之后"dma_handler 的三步等待（等 CONSUMING → 拿锁即还 → 重新下单）吗？③能说出优先级继承在本项目里"谁借谁的、借到几、什么时候还"吗？三个都能答上来，本章就算毕业了。</div>
+
+<!-- ==================== 10 小白 FAQ ==================== -->
+<h1>10. 小白 FAQ</h1>
+<p>收集了初学者读这份代码时最容易卡壳的 12 个问题。建议先自己想想答案，再看解答——能自己琢磨出来的，才是真的学会了。</p>
+<div class="qa"><strong>Q1：互斥锁能不能在中断服务函数（ISR）里用？</strong><br>
+A：不能，也没有必要。xSemaphoreTake/xSemaphoreGive 没有 FromISR 版本——中断里"睡觉等钥匙"在逻辑上就讲不通（中断必须快进快出）。中断里要通知任务，请用 xTaskNotifyFromISR、xSemaphoreGiveFromISR（二值/计数信号量可以 Give 不能 Take）、xQueueSendFromISR 这类带 FromISR 后缀的 API。本项目 DMA 中断里用的就是 xTaskNotifyFromISR（adc_and_dma.c:27）。</div>
+<div class="qa"><strong>Q2：拿了锁忘记还（Give）会怎样？</strong><br>
+A：灾难。其他所有想拿这把锁的任务会永远阻塞在 xSemaphoreTake 里（portMAX_DELAY 等一辈子），这叫"死锁"的一种。本项目中如果 adc_app 漏了 :101 的 Give，dma_handler 会在 :68 永远卡住，ADC 日志停更、采样停摆，但按键 LED 照常（它们不用这把锁）——这种"部分功能冻结"正是死锁的典型症状。</div>
+<div class="qa"><strong>Q3：为什么不直接关中断（临界区）代替互斥锁？</strong><br>
+A：关中断是"全城戒严"——所有中断（包括系统节拍、DMA 完成）全被屏蔽，时间一长系统就乱了：节拍丢失、采样覆盖。互斥锁是"只拦竞争者"——不抢这个资源的任务和中断照常跑。规则：<strong>临界区极短（几条指令）用关中断，临界区长或会阻塞（如打印）必须用互斥锁</strong>。本项目 adc_app 的临界区包含 log_d 打印（很慢），所以必须用锁；而 EasyLogger 内部输出那一下很短，所以 elog_port.c:74 用了 taskENTER_CRITICAL 短临界区——两个手段同框，各得其所。</div>
+<div class="qa"><strong>Q4：xSemaphoreTake 的 portMAX_DELAY 是啥？能改吗？</strong><br>
+A：它是"永远等"的宏（实际值 0xFFFFFFFF 个节拍）。可以改成具体等待时间，如 pdMS_TO_TICKS(100) 表示最多等 100ms，超时函数返回 pdFALSE——记得检查返回值，否则超时了还当拿到锁用，等于没锁。改成 0 则表示"看一眼，拿不到立刻走人"。</div>
+<div class="qa"><strong>Q5：为什么 printf 的内容串口和 RTT 都有，log_d 的日志却只有 RTT 有？</strong><br>
+A：两条路。printf → retarget.c 的 fputc，里面 HAL_UART_Transmit（串口）和 SEGGER_RTT_Write（RTT）都调了，所以双份；log_d → EasyLogger → elog_port.c 的 elog_port_output，里面只有 SEGGER_RTT_Write，所以只走 RTT。想让日志也上串口，改 elog_port_output 即可（动手实验 4）。</div>
+<div class="qa"><strong>Q6：FreeRTOS 优先级是数字越大越高吗？中断优先级呢？</strong><br>
+A：任务优先级：<strong>数字越大越高</strong>（本项目 dma_handler 的 2 &gt; adc_app 的 1；defaultTask 的 24 最高）。中断（NVIC）优先级：<strong>数字越小越紧急</strong>，正好相反！而且两类优先级是两套体系，互不相干。只有一条纽带：中断优先级数值 ≥ configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY（本工程=5）的中断里，才允许调用 FromISR 版 FreeRTOS API。</div>
+<div class="qa"><strong>Q7：dma_handler 里"拿了锁立刻还"（:68-69）图什么？</strong><br>
+A：它把互斥锁当"放行闸门"用：Take 能成功 ⟺ 此刻没有任何人持锁 ⟺ adc_app 已经打印完、格子彻底腾空。它要的不是"持锁干活"，而是"确认对岸没人再过独木桥"。这是互斥锁的一种经典用法——屏障（barrier）。</div>
+<div class="qa"><strong>Q8：malloc 和 xTaskCreate 的内存都是从哪来的？</strong><br>
+A：两个不同的池子。xTaskCreate、xSemaphoreCreateMutex 用的是 FreeRTOS 自己的堆（FreeRTOSConfig.h 里 configTOTAL_HEAP_SIZE=15360 字节，heap_4 管理）；malloc 用的是 C 库的堆（Keil 工程启动文件/微库里配置）。pdata 的 8 字节来自 C 库堆，和 FreeRTOS 的 15KB 互不占。静态创建（xTaskCreateStatic 等）则两个池子都不用。</div>
+
+<div class="qa"><strong>Q9：dma_handler 为什么用 xTaskNotifyAndQuery 而不是普通的 xTaskNotify？</strong><br>
+A：普通 xTaskNotify 是"只发不收"——把暗号发给 adc_app 就完事。而 dma_handler 换格后马上要判断"新格子里的旧货被取走没有"，判断依据是 adc_app 通知值里的 PRODUCED 位还盖没盖着。AndQuery 版在发暗号的同时，<strong>顺手把对方通知值的当前内容抄一份回来</strong>（第 4 个参数），一次调用干两件事，省去再问一次的麻烦。这是 adc_and_dma.c:56 这行代码的精髓。</div>
+<div class="qa"><strong>Q10：递归互斥锁（Recursive Mutex）是什么？本项目用了吗？</strong><br>
+A：普通互斥锁同一个任务<strong>不能拿两次</strong>——拿第二次会把自己也堵在门外（自己等自己，死锁）。递归互斥锁允许持锁任务重复 Take（内部记数），Give 同样次数才真正释放，适合"函数 A 拿锁后调用了也要拿锁的函数 B"的场景。需要 xSemaphoreCreateRecursiveMutex 创建，且 configUSE_RECURSIVE_MUTEXES = 1（本工程开了这个宏，但代码里没实际用递归锁，用的是普通互斥锁）。</div>
+<div class="qa"><strong>Q11：任务通知（Task Notification）和队列有什么区别？本项目为什么两个都用？</strong><br>
+A：队列是"公共传送带"：谁都能往里放、往里取，能存多条消息，每条消息可以带数据；任务通知是"专属门铃"：只能发给指定任务，每个任务只有一份 32 位通知值，最快最省 RAM，但只能"盖章带位信息"。本项目里：按键消息要排队存多条（万一连按），用队列 key_queue 正合适；ADC 流水线只要"搬完了/上架了/开始取了"几个布尔暗号，用任务通知最轻快。老手的直觉：<strong>要排队带数据用队列，只传事件标志用通知。</strong></div>
+
+<div class="qa"><strong>Q12：adc_app 等通知时 xTaskNotifyWait(0x0, 0x0, ...) 两个 0x0 是什么意思？</strong><br>
+A：第一个 0x0 = "进入等待时不清除任何位"；第二个 0x0 = "退出（被叫醒）时也不清除任何位"。因为 adc_app 被叫醒后要自己用 for 循环逐格检查、逐格销账（:100 的 ulTaskNotifyValueClear 才负责清 PRODUCED 位），如果交给 xTaskNotifyWait 在退出时一把全清，就会出现"刚被叫醒、账还没看就被撕了"的事故。对比 dma_handler 等 BIT_DMA 时第二个参数是 BIT_DMA——签收即撕票，因为它只认这一个位。同一个 API，参数不同，画风完全不同。</div>
+
+<!-- ==================== 11 动手实验 ==================== -->
+<h1>11. 动手实验</h1>
+<p>纸上得来终觉浅。下面 5 个实验按"破坏性从小到大"排列，每个都写清了改哪段、预期看到什么、能学到什么，建议按顺序做。</p>
+<p>做完实验记得把代码改回去（或用 Git 还原），保持工程和本文描述一致，方便下次复习。</p>
+<div class="warn">做实验前建议先用 Git 提交或备份原工程，改坏了能一键还原。所有实验编译下载后，用 RTT Viewer（J-Link）+ 串口助手（115200）观察现象。</div>
+
+<h3>实验 1：去掉互斥锁，观察日志错乱</h3>
+<ul>
+  <li><strong>改哪里</strong>：APP/adc_and_dma.c，把第 94、101 行（adc_app 的 Take/Give）和第 68、69 行（dma_handler 的 Take/Give）注释掉。</li>
+  <li><strong>预期现象</strong>：RTT 日志仍在滚动，但保持电位器不动时，相邻两行数值的抖动比加锁时明显变大——因为 adc_app 打印 pdata[i] 期间 DMA 可能已把新值灌进同一格（竞态窗口）。现象是概率性的，可能需要把电位器调到中间阻值、或长时间观察。</li>
+  <li><strong>学到什么</strong>：竞态 bug 的"时有时无"特性；互斥锁保证的是"消费动作不可分割"。</li>
+</ul>
+
+<h3>实验 2：交换两个 ADC 任务的优先级</h3>
+<ul>
+  <li><strong>改哪里</strong>：APP/adc_and_dma.c 第 114、118 行：adc_app 优先级 1→3，dma_handler 优先级 2→1。</li>
+  <li><strong>预期现象</strong>：流水线依然工作（任务通知和锁的逻辑与优先级无关），RTT 日志节奏几乎无变化——但调度顺序变了：消费完打印时 adc_app 不再被 dma_handler 抢占，"缓冲满"场景出现得更少（消费更及时）。可在 log_d 里加打 adc_evt_mask 值（:58 已有）对比前后差异。</li>
+  <li><strong>学到什么</strong>：优先级决定"谁先跑"，同步机制决定"对不对"——设计良好的同步逻辑对优先级不敏感。</li>
+</ul>
+
+<h3>实验 3：改 EasyLogger 的格式与级别</h3>
+<ul>
+  <li><strong>改哪里 A（格式）</strong>：APP/app_main.c 第 36 行，把 <code>ELOG_FMT_ALL &amp; ~(ELOG_FMT_TIME | ELOG_FMT_P_INFO | ELOG_FMT_T_INFO)</code> 改成 <code>ELOG_FMT_ALL</code>。</li>
+  <li><strong>预期 A</strong>：DEBUG 日志多出时间戳（Tick 毫秒数）和线程名（"adc app"），例如 <code>D/NO_TAG 12345 [adc app] (...)</code>。</li>
+  <li><strong>改哪里 B（级别）</strong>：Middlewares/Third_Party/EasyLogger/inc/elog_cfg.h 第 35 行，<code>ELOG_OUTPUT_LVL</code> 从 ELOG_LVL_VERBOSE 改为 ELOG_LVL_INFO，重新编译。</li>
+  <li><strong>预期 B</strong>：所有 log_d（DEBUG 级）日志在编译期被裁掉，RTT 一片安静——只剩 printf 的 key 信息。</li>
+  <li><strong>学到什么</strong>：日志库"级别过滤 + 格式定制"两大功能；编译期过滤还能省 Flash。</li>
+</ul>
+
+<h3>实验 4：让 EasyLogger 日志也走串口</h3>
+<ul>
+  <li><strong>改哪里</strong>：Middlewares/Third_Party/EasyLogger/port/elog_port.c 第 64-68 行 elog_port_output 函数里，在 SEGGER_RTT_Write 之后加一行 <code>HAL_UART_Transmit(&amp;huart1, (uint8_t*)log, size, 0xFFFF);</code>（需 #include "usart.h"）。</li>
+  <li><strong>预期现象</strong>：串口助手上也能看到 ADC 日志瀑布。注意 115200 波特率很慢（约 11KB/s），日志会明显卡顿甚至拖累采样节奏——亲自体会"RTT 为什么存在"。</li>
+  <li><strong>学到什么</strong>：移植层（port）的思想——库不变，只换底层输出函数就能换输出通道。</li>
+</ul>
+
+<h3>实验 5：给 xSemaphoreTake 加超时</h3>
+<ul>
+  <li><strong>改哪里</strong>：APP/adc_and_dma.c 第 94 行，<code>portMAX_DELAY</code> 改成 <code>pdMS_TO_TICKS(5)</code>，并在 Take 后判断返回值：返回 pdFALSE 时 log_e 打一句 "take timeout"。</li>
+  <li><strong>预期现象</strong>：正常运行时几乎不会超时（持锁时间只有打印一下）；如果故意在 dma_handler 的 :68 和 :69 之间插一段 vTaskDelay 模拟"锁被长期占用"，就能看到 timeout 日志。</li>
+  <li><strong>学到什么</strong>：超时等待是防御性编程的基本功——永远别让系统"在一把锁上吊死"。</li>
+</ul>
+
+<hr>
+
+<!-- ==================== 12 小结 ==================== -->
+<h1>12. 小结与下一步</h1>
+<p>一个只有 123 行核心代码的小工程，我们从头到尾挖出了这么多东西，回头看主线其实只有三条：</p>
+<ol>
+  <li><strong>数据通路</strong>：PA1 电压 → ADC 采样 → DMA 搬运 → 双缓冲 pdata → adc_app 持锁读取 → EasyLogger → RTT → 电脑屏幕。硬件干粗活，CPU 干细活。</li>
+  <li><strong>同步通路</strong>：DMA 中断用任务通知（FromISR）叫醒生产者；生产者用任务通知告诉消费者"货好了"；消费者用任务通知回一句"我开始取了"；最后用<strong>互斥锁</strong>保证"读格子+打印"这个动作不可分割。时序靠通知，排他靠锁。</li>
+  <li><strong>结构通路</strong>：CubeMX 生成 Core/ 骨架（main → 外设初始化 → MX_FREERTOS_Init），业务代码全部收进 APP/ 目录，由 app_main_init() 一条线装配。层次分明，改业务不碰骨架。</li>
+</ol>
+<p>吃透了本项目，你已经集齐了 RTOS 开发的"七颗龙珠"：任务、队列、任务通知、互斥锁、优先级继承、双缓冲、日志系统。建议的下一步：</p>
+<ul>
+  <li>把 <span class="filename">key_task.c</span> 里被 <code>#if 0</code> 关掉的"外部中断 + 软件定时器消抖"方案打开，对照轮询方案体会两种按键检测思路；</li>
+  <li>给 printf 也加上互斥锁保护，然后让两个任务同时 printf，前后对比 RTT 输出；</li>
+  <li>尝试把 DMA 改成循环模式（Circular）+ 半满/全满中断，体验"硬件乒乓"与本文"软件乒乓"的差别；</li>
+  <li>带着"互斥锁"的眼光去读 FreeRTOS 内核源码 <span class="filename">Middlewares/Third_Party/FreeRTOS/Source/queue.c</span> 里的 <code>xSemaphoreCreateMutex</code> 与优先级继承实现——你会发现它真的就是"谁拿谁还 + 临时借优先级"这十二个字。</li>
+</ul>
+
+<p style="text-align:center;color:#888;font-size:9pt;">—— 全文完 · FreeRTOS 教学系列 02-02 ADC_DMA_Mutex · 2026-09-16 ——</p>
+
+</body>
+</html>

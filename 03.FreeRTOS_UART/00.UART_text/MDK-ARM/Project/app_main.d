@@ -21,3 +21,4 @@ project\app_main.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/queue.h
 project\app_main.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/task.h
 project\app_main.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/list.h
 project\app_main.o: ..\APP\led_task.h
+project\app_main.o: ..\APP\uart_parse_task.h

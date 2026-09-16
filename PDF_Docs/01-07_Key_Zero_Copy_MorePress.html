@@ -1,0 +1,1780 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="template.css">
+<title>01-07 按键零拷贝多击检测例程详解</title>
+</head>
+<body>
+
+<!-- ==================== 封面 ==================== -->
+<div class="cover">
+  <div class="main-title">FreeRTOS 例程详解 01-07<br>Key_Zero_Copy_MorePress</div>
+  <div class="sub-title">——零拷贝队列 + 按键多击检测详解</div>
+  <div class="meta">
+    日期：2026-09-16<br>
+    适用读者：零基础嵌入式学习者<br>
+    平台：STM32F411CEU6 + FreeRTOS（CMSIS-RTOS v2）
+  </div>
+</div>
+
+<!-- ==================== 目录 ==================== -->
+<div class="toc">
+  <h1>目录</h1>
+  <ol>
+    <li>这个项目是干什么的</li>
+    <li>硬件与软件环境</li>
+    <li>代码构成总览</li>
+    <li>逐文件代码详解
+      <ol>
+        <li>main.c —— 从上电到 osKernelStart</li>
+        <li>freertos.c —— 任务的创建与协作</li>
+        <li>bsp_key_driver_irq.h —— 按键驱动的"图纸"</li>
+        <li>bsp_key_driver_irq.c —— 中断、消抖、多击判定与零拷贝发送</li>
+        <li>bsp_led_driver_irq.h / .c —— 接收端与 LED 闪烁</li>
+        <li>gpio.c / usart.c / tim.c —— 外设配置参数</li>
+        <li>stm32f4xx_it.c —— 中断入口与回调链</li>
+        <li>stm32f4xx_hal_timebase_tim.c —— HAL 的 1ms 心跳</li>
+        <li>FreeRTOSConfig.h —— 关键宏解读</li>
+      </ol>
+    </li>
+    <li>任务分配与调度</li>
+    <li>任务间通信专题——零拷贝队列</li>
+    <li>整机运行详细分析</li>
+    <li>图解（SVG）</li>
+    <li>知识点清单</li>
+    <li>小白 FAQ</li>
+    <li>动手实验</li>
+  </ol>
+</div>
+
+<!-- ==================== 第 1 章 ==================== -->
+<h1 class="nobreak">第 1 章 这个项目是干什么的</h1>
+
+<h2>1.1 一句话概括</h2>
+<p>这个项目让一块 STM32F411 开发板学会"数按键次数"：<strong>按一下</strong>、<strong>快速按两下</strong>、<strong>快速按三下及以上</strong>、<strong>按住不放</strong>，板子都能分得清清楚楚，并且用 LED 闪不同的次数来回答你。</p>
+
+<h2>1.2 用大白话讲实验现象</h2>
+<p>把程序烧进开发板、接上 USB 转串口工具打开串口助手（115200 波特率），你会看到：</p>
+<ul>
+  <li><strong>单击</strong>（按一下按键，松手后稍等片刻）：板载 LED（PC13）闪 <strong>1</strong> 下；串口打印出按键被判定为单击的日志。</li>
+  <li><strong>双击</strong>（像鼠标双击那样快速按两下）：LED 闪 <strong>2</strong> 下。</li>
+  <li><strong>多击</strong>（快速按三下或更多）：LED 闪 <strong>3</strong> 下。</li>
+  <li><strong>长按</strong>（按住超过约 0.5 秒再松手）：LED 闪 <strong>5</strong> 下。</li>
+</ul>
+<p>这些对应关系不是猜的，而是写在代码里的。在 <span class="filename">Core/Src/freertos.c</span> 的 <code>StartDefaultTask</code> 里可以看到：</p>
+<ul>
+  <li><code>KEY_SINGLE_PRESSED</code>（单击）→ <code>LED_BLINK_1_TIMES</code>（闪 1 次）</li>
+  <li><code>KEY_DOUBLE_PRESSED</code>（双击）→ <code>LED_BLINK_2_TIMES</code>（闪 2 次）</li>
+  <li><code>KEY_MULTI_PRESSED</code>（多击）→ <code>LED_BLINK_3_TIMES</code>（闪 3 次）</li>
+  <li><code>KEY_LONG_PRESSED</code>（长按）→ <code>LED_BLINK_5_TIMES</code>（闪 5 次）</li>
+</ul>
+
+<h2>1.3 这个例程要教会我们什么</h2>
+<p>表面上看这只是"按键 + LED"，但它内部藏着两个 FreeRTOS 里非常重要的进阶概念：</p>
+<ul>
+  <li><strong>零拷贝队列（Zero Copy Queue）</strong>：中断里产生了一个"按键边沿事件"，要交给任务去处理。普通做法是把事件整个复制进队列；这个例程的做法是——事件本体放在一块固定的内存里<strong>一动不动</strong>，队列里只传一张写着"东西在哪儿"的小纸条（指针）。这就是"零拷贝"。</li>
+  <li><strong>多击检测（Multi-Click Detection）</strong>：人按按键，按完第一下，程序不能立刻下结论说"这是单击"——因为你可能马上再按第二下凑成双击。程序要开一个"时间窗"等一等，窗口关上了再数一共按了几下。这个"等待 + 数数"的过程，本例程用一个 FreeRTOS 任务配合队列超时机制优雅地实现了。</li>
+</ul>
+<div class="note">如果你是纯小白，现在只需要记住一个画面：<strong>中断负责"听到动静"，任务负责"慢慢分析"，队列负责在两者之间"传纸条"，而这张纸条上写的不是事情本身，而是事情存放在哪里。</strong></div>
+
+<h2>1.4 与前面例程的关系</h2>
+<p>本例程是 <code>01.FreeRTOS_Key</code> 系列的第 7 个（07）。它建立在"按键中断"（04、05）和"零拷贝"（06）的基础上，新增了"多击检测"。三个按键结果队列之间的关系是：</p>
+<ul>
+  <li><code>inter_key_queue</code>：中断 → 按键任务，传的是<strong>指针</strong>（零拷贝，本项目的主角）。</li>
+  <li><code>key_queue</code>：按键任务 → 应用任务（defaultTask），传的是枚举<strong>值</strong>（单击/双击/多击/长按）。</li>
+  <li><code>led_queue</code>：应用任务 → LED 任务，传的也是枚举<strong>值</strong>（闪几下）。</li>
+</ul>
+<p>也就是说，三条队列里只有第一条是零拷贝的，后两条是普通的值拷贝队列——这是作者刻意安排的对比，读代码时要分清楚。</p>
+
+<!-- ==================== 第 2 章 ==================== -->
+<h1>第 2 章 硬件与软件环境</h1>
+
+<h2>2.1 硬件：STM32F411CEU6（黑药丸 BlackPill）</h2>
+<p>本项目的目标芯片是 <strong>STM32F411CEU6</strong>，ARM Cortex-M4 内核，最高 100MHz 主频，512KB Flash，128KB RAM。证据在 CubeMX 工程文件 <span class="filename">Project.ioc</span> 里：<code>Mcu.CPN=STM32F411CEU6</code>，并且启动文件是 <span class="filename">MDK-ARM/startup_stm32f411xe.s</span>。</p>
+<p>本例程只用到板子上最基础的两样外设：</p>
+<table>
+  <tr><th>外设</th><th>引脚</th><th>作用</th><th>佐证代码</th></tr>
+  <tr><td>按键（KEY）</td><td>PA0</td><td>输入，外部中断触发</td><td>Core/Inc/main.h：<code>#define Key_Pin GPIO_PIN_0</code>、<code>#define Key_GPIO_Port GPIOA</code></td></tr>
+  <tr><td>板载 LED</td><td>PC13</td><td>输出，低电平点亮</td><td>Core/Inc/main.h：<code>#define LED_Pin GPIO_PIN_13</code>、<code>#define LED_GPIO_Port GPIOC</code>；bsp_led_driver_irq.c 中 <code>LED_ON</code> 对应写 <code>GPIO_PIN_RESET</code></td></tr>
+  <tr><td>串口 USART1</td><td>PA9(TX)/PA10(RX)</td><td>printf 打印日志</td><td>Core/Src/usart.c：<code>huart1.Init.BaudRate = 115200;</code></td></tr>
+</table>
+
+<h2>2.2 时钟：25MHz 晶振倍频到 100MHz</h2>
+<p>开发板上有一颗 25MHz 的外部晶振（HSE）。CPU 嫌它慢，通过芯片内部的 PLL（锁相环，可以理解为"频率乘法器"）把它放大到 100MHz 给 CPU 用。计算链条在 <span class="filename">Core/Src/main.c</span> 的 <code>SystemClock_Config()</code> 里：</p>
+<ul>
+  <li><code>PLLM = 12</code>：25MHz ÷ 12 ≈ 2.083MHz（先除小）</li>
+  <li><code>PLLN = 96</code>：2.083MHz × 96 = 200MHz（再乘大）</li>
+  <li><code>PLLP = DIV2</code>：200MHz ÷ 2 = <strong>100MHz</strong>（得到系统时钟 SYSCLK）</li>
+</ul>
+<p>25MHz 这个数值的佐证在 <span class="filename">Project.ioc</span> 的 <code>RCC.HSE_VALUE=25000000</code>。主线之外的两条总线时钟：<code>APB1CLKDivider = RCC_HCLK_DIV2</code>（APB1 = 50MHz），<code>APB2CLKDivider = RCC_HCLK_DIV1</code>（APB2 = 100MHz）。挂载在 APB1 上的定时器时钟要 ×2，所以 TIM2 的计数时钟是 100MHz——第 4 章讲 tim.c 时会用到这个数。</p>
+
+<h2>2.3 软件：它们各自扮演什么角色</h2>
+<table>
+  <tr><th>软件</th><th>一句话大白话</th><th>在本项目里的证据</th></tr>
+  <tr><td>HAL 库</td><td>ST 官方写好的"外设操作说明书函数集"，让初学者不用背寄存器</td><td>满屏的 <code>HAL_GPIO_Init</code>、<code>HAL_UART_Transmit</code> 等调用</td></tr>
+  <tr><td>FreeRTOS 内核 V10.3.1</td><td>一个"多任务管家"，让 CPU 看起来像同时干好几件事</td><td>FreeRTOSConfig.h 头部注释 "FreeRTOS Kernel V10.3.1"</td></tr>
+  <tr><td>CMSIS-RTOS v2</td><td>ARM 统一规定的"管家标准用语"，<code>osThreadNew</code> 就是它的方言，内部其实还是调用 FreeRTOS 原生 API</td><td>freertos.c 中 <code>osThreadNew(...)</code>；main.c 中 <code>#include "cmsis_os.h"</code></td></tr>
+  <tr><td>Keil MDK</td><td>写代码、编译、下载、调试用的 Windows 软件</td><td>MDK-ARM 目录下的 Project.uvprojx 工程文件</td></tr>
+  <tr><td>CubeMX</td><td>ST 的图形化配置工具，点一点鼠标就生成 main.c、gpio.c 这些"骨架代码"</td><td>所有 Core/Src 文件头部的 "USER CODE BEGIN/END" 标记就是 CubeMX 的记号</td></tr>
+</table>
+<div class="tip">本工程的风格是：用 CMSIS-RTOS v2 的 <code>osThreadNew</code> 创建任务，但任务函数<strong>内部</strong>直接使用 FreeRTOS 原生 API（<code>xQueueReceive</code>、<code>xQueueSendToBack</code>、<code>vTaskDelay</code>……）。两者混用完全合法，因为 CMSIS-RTOS v2 只是 FreeRTOS 外面的一层薄包装。</div>
+
+<h2>2.4 心跳有两个人在跳</h2>
+<p>这个工程里有<strong>两个</strong>周期性"心跳"，初学者很容易混淆：</p>
+<ul>
+  <li><strong>HAL 心跳（1ms）</strong>：由 TIM1 定时器每 1ms 中断一次，调用 <code>HAL_IncTick()</code> 让全局计数器 <code>uwTick</code> 加 1。<code>HAL_GetTick()</code> 读的就是它，本项目的消抖、多击时间窗全靠它计时。见 stm32f4xx_hal_timebase_tim.c 和 main.c 的 <code>HAL_TIM_PeriodElapsedCallback</code>。</li>
+  <li><strong>FreeRTOS 心跳（1ms）</strong>：由 SysTick 定时器每 1ms 中断一次（<code>configTICK_RATE_HZ = 1000</code>），驱动任务调度。<code>osDelay</code>、<code>vTaskDelay</code> 用的是它。</li>
+</ul>
+<p>它俩周期都是 1ms，但是两个独立的硬件定时器、两个独立的计数器，不要混为一谈。本项目判断按键时间用的是前者（<code>HAL_GetTick</code>），任务延时用的是后者。</p>
+
+<!-- ==================== 第 3 章 ==================== -->
+<h1>第 3 章 代码构成总览</h1>
+
+<h2>3.1 用户代码文件树</h2>
+<p>只看我们自己要写、要读的文件（HAL 库源码和 FreeRTOS 内核源码是"别人写好的引擎"，不在此列出）：</p>
+<pre><code>07.Key_Zero_Copy_MorePress/
+├── Core/
+│   ├── Inc/
+│   │   ├── main.h                     引脚别名定义（LED=PC13，Key=PA0）
+│   │   └── FreeRTOSConfig.h           FreeRTOS 内核配置（Tick、堆大小、优先级数……）
+│   └── Src/
+│       ├── main.c                     程序入口：初始化 + 启动调度器
+│       ├── freertos.c                 创建 3 个任务 + 应用任务（中转站）代码
+│       ├── gpio.c                     GPIO 与按键外部中断配置
+│       ├── usart.c                    串口 1 配置 + printf 重定向
+│       ├── tim.c                      TIM2 定时器配置（驱动 LED 闪烁节奏）
+│       ├── stm32f4xx_it.c             中断服务函数入口（EXTI0、TIM1、TIM2）
+│       └── stm32f4xx_hal_timebase_tim.c  用 TIM1 给 HAL 提供 1ms 时基
+└── BSP/                               板级支持包：我们自己写的驱动
+    ├── key_irq/driver/
+    │   ├── inc/bsp_key_driver_irq.h   按键驱动头文件（类型、宏、声明）
+    │   └── src/bsp_key_driver_irq.c   按键驱动实现（中断回调 + 按键任务）
+    └── led_irq/driver/
+        ├── inc/bsp_led_driver_irq.h   LED 驱动头文件
+        └── src/bsp_led_driver_irq.c   LED 驱动实现（LED 任务 + 定时器回调）
+</code></pre>
+
+<h2>3.2 每个文件一句话职责</h2>
+<table>
+  <tr><th>文件</th><th>一句话职责</th></tr>
+  <tr><td>main.c</td><td>总开关：初始化 HAL、时钟、GPIO、串口、定时器，然后创建任务并启动 FreeRTOS 调度器</td></tr>
+  <tr><td>main.h</td><td>给引脚起人类能看懂的名字：LED_Pin 就是 PC13，Key_Pin 就是 PA0</td></tr>
+  <tr><td>freertos.c</td><td>创建三个任务；其中的 defaultTask 是"中转站"：把按键结果翻译成 LED 指令</td></tr>
+  <tr><td>gpio.c</td><td>把 PC13 配成推挽输出（LED），把 PA0 配成下降沿触发的外部中断输入（按键），并使能 NVIC</td></tr>
+  <tr><td>usart.c</td><td>配置 USART1 为 115200-8-N-1，并把 printf 的输出"拐"到串口上</td></tr>
+  <tr><td>tim.c</td><td>配置 TIM2 约每 100ms 中断一次，作为 LED 闪烁的节拍器</td></tr>
+  <tr><td>stm32f4xx_it.c</td><td>中断的"前台接待"：EXTI0_IRQHandler、TIM2_IRQHandler 等入口都在这里</td></tr>
+  <tr><td>stm32f4xx_hal_timebase_tim.c</td><td>用 TIM1 取代 SysTick 给 HAL 库提供 1ms 时基（因为 SysTick 被 FreeRTOS 占用了）</td></tr>
+  <tr><td>FreeRTOSConfig.h</td><td>FreeRTOS 的"性格设置"：抢不抢占、Tick 多快、堆多大、最多多少优先级</td></tr>
+  <tr><td>bsp_key_driver_irq.h</td><td>按键驱动的图纸：定义单击/双击/长按等枚举、事件结构体、时间窗宏</td></tr>
+  <tr><td>bsp_key_driver_irq.c</td><td>本项目的核心：EXTI 中断回调（零拷贝发送）+ 按键任务（消抖、多击判定）</td></tr>
+  <tr><td>bsp_led_driver_irq.h</td><td>LED 驱动的图纸：定义 LED_ON/OFF/闪 N 次等命令枚举</td></tr>
+  <tr><td>bsp_led_driver_irq.c</td><td>LED 任务（等命令）+ 定时器回调（按节拍真正拨动 LED 引脚）</td></tr>
+</table>
+
+<div class="note">可以看到这个工程的"分层"思想：CubeMX 生成的 Core/ 目录负责"硬件初始化"，BSP/ 目录负责"业务逻辑"。队列和任务属性没有放在 freertos.c，而是定义在各自的 BSP 驱动文件里——谁用谁定义，freertos.c 只负责把任务创建出来。</div>
+
+<!-- ==================== 第 4 章 ==================== -->
+<h1>第 4 章 逐文件代码详解</h1>
+
+<h2>4.1 main.c —— 从上电到 osKernelStart 的每一步</h2>
+
+<p>main 函数是整个程序的入口，但它在本项目里其实是个"点火器"：把该准备的都准备好，然后把 CPU 的控制权交给 FreeRTOS，自己从此"退休"。</p>
+
+<span class="codefile">Core/Src/main.c</span>
+<pre><code>int main(void)
+{
+  /* MCU Configuration--------------------------------------------------------*/
+  /* Reset of all peripherals, Initializes the Flash interface and the Systick. */
+  HAL_Init();
+
+  /* Configure the system clock */
+  SystemClock_Config();
+
+  /* Initialize all configured peripherals */
+  MX_GPIO_Init();
+  MX_USART1_UART_Init();
+  MX_TIM2_Init();
+  /* USER CODE BEGIN 2 */
+  /* Start TIM2 update interrupt to drive LED blinking */
+  HAL_TIM_Base_Start_IT(&amp;htim2);
+  /* USER CODE END 2 */
+
+  /* Init scheduler */
+  osKernelInitialize();  /* Call init function for freertos objects (in cmsis_os2.c) */
+  MX_FREERTOS_Init();
+
+  /* Start scheduler */
+  osKernelStart();
+
+  /* We should never get here as control is now taken by the scheduler */
+  while (1)
+  {
+  }
+}
+</code></pre>
+
+<p>逐行用大白话讲：</p>
+<ol>
+  <li><code>HAL_Init()</code>：给 HAL 库"上电开机"。它会初始化 Flash 接口、把 NVIC 优先级分组设好，并启动 1ms 的 HAL 时基（本项目里是用 TIM1，见 4.8 节）。</li>
+  <li><code>SystemClock_Config()</code>：把主频从默认的 16MHz 内部时钟切换到"25MHz 晶振 × PLL = 100MHz"。就像汽车从怠速挂上高速挡。</li>
+  <li><code>MX_GPIO_Init()</code>：配置 PC13（LED 输出）和 PA0（按键中断输入），并使能 EXTI0 中断。详见 4.6 节。</li>
+  <li><code>MX_USART1_UART_Init()</code>：配置串口 1，之后 printf 才能打印到电脑。</li>
+  <li><code>MX_TIM2_Init()</code>：配置 TIM2，让它约 100ms 溢出一次。</li>
+  <li><code>HAL_TIM_Base_Start_IT(&amp;htim2)</code>：让 TIM2"开跑"，并且允许它的溢出中断打断 CPU。从此每约 100ms 就会进一次 TIM2 中断，驱动 LED 闪烁逻辑。这是用户自己加的一行（在 USER CODE 区间内），CubeMX 不会替你写。</li>
+  <li><code>osKernelInitialize()</code>：告诉 FreeRTOS 内核"准备上班"，但任务还不跑。</li>
+  <li><code>MX_FREERTOS_Init()</code>：在这里创建三个任务（下一节讲）。</li>
+  <li><code>osKernelStart()</code>：点火！调度器开始运转，CPU 从此按优先级在任务之间切换。<strong>正常情况下这行下面的代码永远执行不到</strong>，所以注释说 "We should never get here"。</li>
+  <li>最后的 <code>while(1)</code>：只是以防万一的"安全垫"，万一调度器退出了也不会让程序跑飞。</li>
+</ol>
+
+<h3>4.1.1 时钟配置 SystemClock_Config</h3>
+<span class="codefile">Core/Src/main.c</span>
+<pre><code>  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
+  RCC_OscInitStruct.HSEState = RCC_HSE_ON;
+  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
+  RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
+  RCC_OscInitStruct.PLL.PLLM = 12;
+  RCC_OscInitStruct.PLL.PLLN = 96;
+  RCC_OscInitStruct.PLL.PLLP = RCC_PLLP_DIV2;
+  RCC_OscInitStruct.PLL.PLLQ = 4;</code></pre>
+<p>这就是第 2 章算过的"25MHz ÷ 12 × 96 ÷ 2 = 100MHz"的代码实现。接着：</p>
+<span class="codefile">Core/Src/main.c</span>
+<pre><code>  RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
+  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV2;
+  RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
+
+  if (HAL_RCC_ClockConfig(&amp;RCC_ClkInitStruct, FLASH_LATENCY_3) != HAL_OK)</code></pre>
+<p>AHB 总线（连着 CPU、内存）不分频 = 100MHz；APB1 低速外设总线 ÷2 = 50MHz；APB2 高速外设总线不分频 = 100MHz。<code>FLASH_LATENCY_3</code> 表示"Flash 反应比 CPU 慢，读 Flash 要等 3 个节拍"——主频越高等待越多，这是 STM32 的常识。</p>
+
+<h3>4.1.2 HAL 定时器中断回调：两条心跳的汇合点</h3>
+<span class="codefile">Core/Src/main.c</span>
+<pre><code>void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+  if (htim-&gt;Instance == TIM1)
+  {
+    HAL_IncTick();
+  }
+  if (htim-&gt;Instance == TIM2)
+  {
+    led_callback_in_timer();
+  }
+}
+</code></pre>
+<p>这个函数是 HAL 库规定的<strong>回调函数</strong>：任何基本定时器溢出中断，HAL 都会"打电话"到这里，并通过参数 <code>htim</code> 告诉你"是哪个定时器"。本项目里：</p>
+<ul>
+  <li>TIM1 每 1ms 来一次 → <code>HAL_IncTick()</code> 给 HAL 的毫秒计数器 +1。这就是 <code>HAL_GetTick()</code> 的"电池"。</li>
+  <li>TIM2 每约 100ms 来一次 → <code>led_callback_in_timer()</code> 执行一次 LED 闪烁步骤（详见 4.5 节）。</li>
+</ul>
+<div class="tip"><strong>回调函数</strong>：大白话就是"我先把电话号码留给你，出事了请你打这个号码通知我"。我们把函数名按照 HAL 规定的格式写好，HAL 在中断发生时自动调用它。本项目的按键处理也是靠回调（HAL_GPIO_EXTI_Callback），见 4.4 节。</div>
+
+<h3>4.1.3 Error_Handler：出错就"拉闸"</h3>
+<span class="codefile">Core/Src/main.c</span>
+<pre><code>void Error_Handler(void)
+{
+  __disable_irq();
+  while (1)
+  {
+  }
+}
+</code></pre>
+<p>任何一个初始化失败都会跳进这里：关掉所有中断，然后原地死循环。调试时如果程序"卡死不动"，在 Keil 里暂停一下，如果停在这里，就说明某个外设初始化失败了。</p>
+
+<h2>4.2 freertos.c —— 任务的创建与协作</h2>
+
+<h3>4.2.1 三个任务是怎么被创建的</h3>
+<span class="codefile">Core/Src/freertos.c</span>
+<pre><code>osThreadId_t defaultTaskHandle;
+const osThreadAttr_t defaultTask_attributes = {
+  .name = "defaultTask",
+  .stack_size = 128 * 4,
+  .priority = (osPriority_t) osPriorityNormal,
+};</code></pre>
+<p>这段是 CubeMX 自动生成的"默认任务"属性表：<code>.stack_size = 128 * 4</code> 表示栈大小 512 字节（CMSIS-RTOS v2 里栈单位是字节，128 个 4 字节的字），优先级 <code>osPriorityNormal</code>（普通）。</p>
+
+<span class="codefile">Core/Src/freertos.c</span>
+<pre><code>void MX_FREERTOS_Init(void) {
+  /* Create the thread(s) */
+  defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &amp;defaultTask_attributes);
+
+  /* USER CODE BEGIN RTOS_THREADS */
+  key_TaskHandle = osThreadNew(key_task_func, NULL, &amp;key_Task_attributes);
+  led_TaskHandle = osThreadNew(led_task_func, NULL, &amp;led_Task_attributes);
+  /* USER CODE END RTOS_THREADS */
+}
+</code></pre>
+<p><code>osThreadNew</code> 是 CMSIS-RTOS v2 创建任务的函数，三个参数：任务函数名、传给任务的参数（这里是 NULL）、任务属性表地址。注意后两行是用户手写加进去的：<code>key_task_func</code> 和 <code>key_Task_attributes</code> 来自 bsp_key_driver_irq.c，<code>led_task_func</code> 和 <code>led_Task_attributes</code> 来自 bsp_led_driver_irq.c——任务和属性"谁家的孩子谁抱走"，freertos.c 只负责登记。</p>
+
+<h3>4.2.2 StartDefaultTask：按键结果到 LED 命令的"中转站"</h3>
+<p>defaultTask 的任务函数是本项目的"业务大脑"之一。开头先睡 500ms：</p>
+<span class="codefile">Core/Src/freertos.c</span>
+<pre><code>void StartDefaultTask(void *argument)
+{
+    osDelay(500);
+
+    key_press_status_t key_result = KEY_SHORT_PRESSED;
+    for(;;)
+    {
+        if ( pdTRUE == xQueueReceive(        key_queue,
+                                           &amp;key_result,
+                                         portMAX_DELAY) )
+        {
+            printf( "key_result receive successfully"
+                    " at [%d] tick \r\n",
+                                    HAL_GetTick());</code></pre>
+<p>白话讲解：</p>
+<ul>
+  <li><code>osDelay(500)</code>：先睡 500ms。原因是按键任务和 LED 任务的<strong>队列是在各自任务函数里创建的</strong>，先等一等，保证它们把队列建好，自己再往里面发数据才不会扑空。</li>
+  <li><code>for(;;)</code>：任务的标配——无限循环。任务函数永远不许"跑完返回"。</li>
+  <li><code>xQueueReceive(key_queue, &amp;key_result, portMAX_DELAY)</code>：从 key_queue 队列里取一个按键结果。<code>portMAX_DELAY</code> 的意思是"没货我就一直睡（阻塞），睡到有货为止"——这期间它<strong>不占用 CPU</strong>，把 CPU 让给别的任务。</li>
+  <li>取到之后 printf 一行日志，记录当前 tick 值，方便在串口里观察时序。</li>
+</ul>
+
+<p>取到结果后，就是四个几乎一模一样的"翻译"分支，以单击为例：</p>
+<span class="codefile">Core/Src/freertos.c</span>
+<pre><code>            if( KEY_SINGLE_PRESSED == key_result)
+            {
+                led_operation_t led_value          =       LED_BLINK_1_TIMES;
+
+                if ( NULL == led_queue )
+                {
+                    printf( "led_queue not created"
+                            " at [%d] tick \r\n",
+                                          HAL_GetTick());
+                }
+                if ( pdTRUE == xQueueSendToBack(          led_queue,
+                                                      &amp;( led_value ),
+                                                    ( TickType_t )0))
+                {
+                    printf( "led_queue send led_value successfully"
+                            " at [%d] tick \r\n",
+                                          HAL_GetTick());
+                }
+            }</code></pre>
+<p>逐句白话：</p>
+<ol>
+  <li>如果收到的是"单击"，准备一个 LED 命令 <code>LED_BLINK_1_TIMES</code>（闪 1 次）。</li>
+  <li>先检查 <code>led_queue</code> 是不是 NULL（还没创建）。这是个防御性检查。</li>
+  <li><code>xQueueSendToBack(led_queue, &amp;led_value, 0)</code>：把命令<strong>的值</strong>复制到 led_queue 队尾。第三个参数 0 表示"队列满了我不等，直接报错返回"。注意：<code>&amp;led_value</code> 只是告诉函数"去哪儿取数据"，函数会把数据<strong>复制</strong>走，所以这里 led_value 是局部变量也完全安全——这和后面零拷贝形成鲜明对比，第 6 章会重点讲。</li>
+  <li>双击、多击、长按三个分支结构完全相同，只是命令分别换成 <code>LED_BLINK_2_TIMES</code>、<code>LED_BLINK_3_TIMES</code>、<code>LED_BLINK_5_TIMES</code>。</li>
+</ol>
+
+<div class="note"><strong>为什么 defaultTask 不直接操作 LED，非要再经过一个 led_queue？</strong>这就是"解耦"：按键业务只发消息，LED 怎么闪由 LED 任务自己管。哪天想改成"双击时蜂鸣器响"，只需要加一个蜂鸣器任务也从 key_queue 类似的渠道收消息，按键代码一行都不用动。</div>
+
+<h2>4.3 bsp_key_driver_irq.h —— 按键驱动的"图纸"</h2>
+
+<p>头文件就像一份图纸：先把名词定义清楚（什么叫单击、什么叫双击），再告诉大家"我提供哪些函数"。</p>
+
+<h3>4.3.1 两个关键宏：时间阈值</h3>
+<span class="codefile">BSP/key_irq/driver/inc/bsp_key_driver_irq.h</span>
+<pre><code>#define SHORT_PRESS_TIME    (500)              // Specify the short press time
+#define MORE_PRESS_TIME     (500)              // Specify the multi-click window time
+#define KEY_CALLBACK        void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)</code></pre>
+<ul>
+  <li><code>SHORT_PRESS_TIME (500)</code>：短按/长按分界线，单位毫秒。按下到松手<strong>少于</strong> 500ms 算一次"点击"，<strong>超过</strong> 500ms 算"长按"。</li>
+  <li><code>MORE_PRESS_TIME (500)</code>：多击时间窗，单位毫秒。松手之后，程序等 500ms：窗口内再按就累计次数，窗口过了就把累计的次数上报为最终结果。想改"双击手速要求"，就改这个数。</li>
+  <li><code>KEY_CALLBACK</code>：一个宏，展开后就是 HAL 规定的 GPIO 外部中断回调函数 <code>HAL_GPIO_EXTI_Callback</code>。作者用宏给函数起"艺名"，方便一眼看出"这就是中断回调"。</li>
+</ul>
+
+<h3>4.3.2 对外暴露的句柄</h3>
+<span class="codefile">BSP/key_irq/driver/inc/bsp_key_driver_irq.h</span>
+<pre><code>extern osThreadId_t key_TaskHandle;
+extern const osThreadAttr_t key_Task_attributes;
+
+extern QueueHandle_t              key_queue;
+extern QueueHandle_t        inter_key_queue;</code></pre>
+<p><code>extern</code> 的意思是"变量本体在别的 .c 文件里（这里是 bsp_key_driver_irq.c），这里只是打个招呼"。两个队列的分工：</p>
+<ul>
+  <li><code>inter_key_queue</code>：<strong>内部</strong>事件队列。中断回调 → 按键任务，传"边沿事件"的<strong>指针</strong>（零拷贝主角）。</li>
+  <li><code>key_queue</code>：<strong>对外</strong>结果队列。按键任务 → 应用任务，传最终的按键结论（单击/双击/多击/长按，值拷贝）。</li>
+</ul>
+
+<h3>4.3.3 三个枚举 + 一个结构体</h3>
+<span class="codefile">BSP/key_irq/driver/inc/bsp_key_driver_irq.h</span>
+<pre><code>typedef enum
+{
+  KEY_PRESSED           = 0,           /* Operation completed successfully.  */
+  KEY_NOT_PRESSED       = 1,           /* Run-time error without case matched*/
+  KEY_SHORT_PRESSED     = 2,           /* Operation                          */
+  KEY_LONG_PRESSED      = 3,           /* Operation                          */
+  KEY_SINGLE_PRESSED    = 4,           /* Single click inside the window     */
+  KEY_DOUBLE_PRESSED    = 5,           /* Double click inside the window     */
+  KEY_MULTI_PRESSED     = 6,           /* Three or more clicks in the window */
+} key_press_status_t;
+
+typedef enum
+{
+  RASING                = 0,           /* Operation completed successfully.  */
+  FAILING               = 1,           /* Operation failed                   */
+} key_trigger_edge_t;
+
+typedef struct
+{
+  key_trigger_edge_t    edge_type;     /* Operation completed successfully.  */
+  uint32_t           trigger_tick;     /* Operation completed successfully.  */
+} key_press_event_t;</code></pre>
+<p>逐个解释：</p>
+<ul>
+  <li><code>key_press_status_t</code>：按键的"结论"清单。注意 <code>SINGLE/DOUBLE/MULTI</code> 是"短按点击"在时间窗关闭后数出来的结果，而 <code>LONG_PRESSED</code> 是松手瞬间就确定的。</li>
+  <li><code>key_trigger_edge_t</code>：边沿类型。<code>FAILING</code> 是 falling（下降沿，电平从高变低，对应按键<strong>按下</strong>）的拼写变体；<code>RASING</code> 是 rising（上升沿，电平从低变高，对应按键<strong>松开</strong>）的拼写变体。代码里这两个单词的拼写是作者的习惯写法，读的时候脑补成 falling/rising 即可。</li>
+  <li><code>key_press_event_t</code>：<strong>边沿事件</strong>，本项目的"零拷贝货物"。它只有 8 字节：一个边沿类型 + 一个触发时刻（tick）。中断里每检测到一次按下或松开，就把这样一个事件交给按键任务。</li>
+</ul>
+<div class="note">按键接 PA0 且上拉（GPIO_PULLUP），所以平时是高电平，按下接地变低——<strong>按下 = 下降沿，松开 = 上升沿</strong>。这是后面所有时序分析的起点。</div>
+
+<h2>4.4 bsp_key_driver_irq.c —— 本项目的心脏</h2>
+
+<p>这个文件里有三个重要角色：<code>key_scan</code>（采电平的小工具）、<code>key_task_func</code>（按键任务：消抖 + 多击判定）、<code>HAL_GPIO_EXTI_Callback</code>（中断回调：零拷贝发送）。文件头部的注释已经把整个流程剧透了：</p>
+<span class="codefile">BSP/key_irq/driver/src/bsp_key_driver_irq.c（头部注释）</span>
+<pre><code> * Processing flow:
+ *  1. GPIO EXTI interrupt triggers, push edge event into internal event queue.
+ *  2. FreeRTOS key task consumes edge events, filter bounce by tick timestamp.
+ *  3. Calculate press duration, distinguish short_press / long_press.
+ *  4. Accumulate short presses inside MORE_PRESS_TIME window, resolve
+ *     single_click / double_click / multi_click when the window expires.
+ *  5. Push final key result to outer key queue for application layer consumption.</code></pre>
+
+<h3>4.4.1 全局变量与任务属性</h3>
+<span class="codefile">BSP/key_irq/driver/src/bsp_key_driver_irq.c</span>
+<pre><code>#define FALING_TYPE 0
+#define RASING_TYPE 1
+
+osThreadId_t key_TaskHandle;
+QueueHandle_t              key_queue = NULL;
+QueueHandle_t        inter_key_queue = NULL;
+
+static uint32_t irq_type = FALING_TYPE;
+
+
+const osThreadAttr_t key_Task_attributes = {
+  .name = "key_Task",
+  .stack_size = 128 * 4,
+  .priority = (osPriority_t) osPriorityNormal,
+};</code></pre>
+<ul>
+  <li><code>irq_type</code>：记录"下一次中断应该是哪种边沿"。刚上电时是 <code>FALING_TYPE</code>（等按下）；按下发生后就改成 <code>RASING_TYPE</code>（等松开）。它是一个迷你状态机。</li>
+  <li><code>static</code>：大白话是"这个变量只许本文件用"。防止别的文件不小心改乱这个状态机。static 还有另一层意思"寿命和程序一样长"，4.4.5 节讲零拷贝缓冲区时它至关重要。</li>
+  <li>两个队列句柄先初始化为 NULL，真正的创建发生在按键任务函数里。</li>
+</ul>
+
+<h3>4.4.2 key_scan：最原始的按键读取</h3>
+<span class="codefile">BSP/key_irq/driver/src/bsp_key_driver_irq.c</span>
+<pre><code>key_status_t key_scan(key_press_status_t * key_value)
+{
+    key_press_status_t key_status_value = KEY_NOT_PRESSED;
+
+    if(HAL_GPIO_ReadPin(Key_GPIO_Port, Key_Pin) == GPIO_PIN_RESET)
+    {
+        key_status_value = KEY_PRESSED;
+        *key_value = key_status_value;
+        return KEY_OK;
+    }
+
+    *key_value = key_status_value;
+
+    return KEY_ERRORTIMEOUT;//No key press detected, timeout
+}
+</code></pre>
+<p>这就是"直接读引脚电平"的老办法：读到低电平（RESET）说明按键被按下。本项目实际靠中断驱动，<code>key_scan</code> 只是保留的工具函数，主流程没有调用它——但读懂它有助于理解"轮询"和"中断"两种风格的差别：轮询是"隔一会儿自己去看看"，中断是"有动静硬件主动喊你"。</p>
+
+<h3>4.4.3 key_task_func（上）：创建两条队列</h3>
+<span class="codefile">BSP/key_irq/driver/src/bsp_key_driver_irq.c</span>
+<pre><code>void key_task_func(void *argument)
+{
+    /**     Variables (in task stack)                              **/
+    uint32_t           event_index         =                        0;
+    uint32_t           frist_trigger_tick  =                        0;
+    uint32_t           short_press_time    =         SHORT_PRESS_TIME;
+    uint32_t           more_press_time     =          MORE_PRESS_TIME;
+    uint32_t           click_count         =                        0;
+    uint32_t           release_tick        =                        0;
+    TickType_t         wait_time           =            portMAX_DELAY;
+    key_press_event_t  key_press_event     =
+    {
+     .edge_type = RASING,
+     .trigger_tick = 0
+    };
+
+    key_press_event_t * p_key_press_event = NULL;
+    /**     Variables (in task stack)                              **/
+
+    /**     Variables (in OS heap )                                **/
+    key_queue       = xQueueCreate( 10, sizeof( key_press_status_t ));
+    inter_key_queue = xQueueCreate( 10, sizeof( key_press_event_t * ));
+    /**     Variables (in OS heap )                                **/</code></pre>
+<p>这批局部变量就是多击状态机的全部家当：</p>
+<table>
+  <tr><th>变量</th><th>作用（大白话）</th></tr>
+  <tr><td><code>event_index</code></td><td>状态机位置：0 = 空闲/在等按下；1 = 已收到下降沿、在等上升沿</td></tr>
+  <tr><td><code>frist_trigger_tick</code></td><td>最近一次有效边沿发生的时刻（frist 是 first 的笔误）</td></tr>
+  <tr><td><code>short_press_time</code></td><td>短按/长按分界线，500ms</td></tr>
+  <tr><td><code>more_press_time</code></td><td>多击时间窗长度，500ms</td></tr>
+  <tr><td><code>click_count</code></td><td>当前时间窗内已经数到的"点击"次数</td></tr>
+  <tr><td><code>release_tick</code></td><td>最近一次松手的时刻，时间窗从它开始算</td></tr>
+  <tr><td><code>wait_time</code></td><td>本次等队列最多等多久：平时无限等，窗口期只等剩余时间</td></tr>
+  <tr><td><code>key_press_event</code></td><td>把指针指向的事件<strong>抄写</strong>出来的本地副本</td></tr>
+  <tr><td><code>p_key_press_event</code></td><td>从队列里收到的那张"小纸条"（指针）</td></tr>
+</table>
+<p>两条 <code>xQueueCreate</code> 是理解本项目的关键对比：</p>
+<ul>
+  <li><code>key_queue = xQueueCreate(10, sizeof(key_press_status_t))</code>：每个格子放一个枚举<strong>值</strong>（4 字节），普通队列。</li>
+  <li><code>inter_key_queue = xQueueCreate(10, sizeof(key_press_event_t *))</code>：每个格子放一个<strong>指向 key_press_event_t 的指针</strong>（也是 4 字节）。队列从头到尾不存事件本体，只存"事件放在哪儿"——<strong>这就是零拷贝队列的定义</strong>。</li>
+</ul>
+<p>创建后检查是否为 NULL，失败就打印错误并直接 return（任务退出），成功就打印成功日志：</p>
+<span class="codefile">BSP/key_irq/driver/src/bsp_key_driver_irq.c</span>
+<pre><code>    if (NULL == key_queue     ||
+        NULL == inter_key_queue)
+    {
+        printf("key_queue created failed \r\n");
+        return;
+    }
+    else
+    {
+        printf("key_queue created successfully \r\n");
+    }</code></pre>
+
+<h3>4.4.4 key_task_func（中）：时间窗怎么算</h3>
+<span class="codefile">BSP/key_irq/driver/src/bsp_key_driver_irq.c</span>
+<pre><code>    for(;;)
+    {
+        //0. if there are clicks waiting for the next press,
+        //   only block for the rest of the more_press window
+        if ( click_count &gt; 0 &amp;&amp;
+             0           ==    event_index )
+        {
+            uint32_t passed_time = HAL_GetTick() - release_tick;
+
+            if ( passed_time &lt; more_press_time )
+            {
+                wait_time = more_press_time - passed_time;
+            }
+            else
+            {
+                wait_time = 0;
+            }
+        }
+        else
+        {
+            wait_time = portMAX_DELAY;
+        }
+
+        //1. block until there is new data about the key press in the queue
+        if( pdTRUE == xQueueReceive(           inter_key_queue,
+                                          &amp;( p_key_press_event ),
+                                                wait_time ) )</code></pre>
+<p>这是全项目最精妙的一段。大白话：</p>
+<ul>
+  <li>如果 <code>click_count == 0</code>（手里没数着任何点击），说明用户没在"连击"过程中，任务就 <code>portMAX_DELAY</code> 无限期地睡，睡到下一次按键中断送货来。这期间零 CPU 占用。</li>
+  <li>如果 <code>click_count &gt; 0</code> 且 <code>event_index == 0</code>（已经数了至少一次短按点击、且当前没有按着键），说明正处在一轮连击的"等待期"：下一次按键可能是来凑双击的。这时<strong>不能无限睡</strong>，只睡"时间窗剩下的时间"：<code>wait_time = more_press_time - (现在 - 松手时刻)</code>。如果窗口其实已经过了，就睡 0ms——立刻超时、立刻结算。</li>
+  <li>然后 <code>xQueueReceive(inter_key_queue, &amp;p_key_press_event, wait_time)</code> 带着这个"闹钟"去睡觉。两种结局：① 闹铃响之前队列来了新事件 → 返回 pdTRUE，进 if 分支处理事件；② 闹铃响了还没人来 → 返回超时，进 else 分支结算 click_count（4.4.6 节）。</li>
+</ul>
+<div class="tip">用一个生活比喻：你在等外卖。平时（没点餐）你可以一直睡到自然醒；但如果你刚吃完第一份还想看看有没有第二份（click_count &gt; 0），你就只设一个"剩余时间"的闹钟，闹钟一响就结账。队列的"阻塞 + 超时"机制天然就是带闹钟的睡觉。</div>
+
+<h3>4.4.5 key_task_func（中下）：收到事件后的状态机</h3>
+<span class="codefile">BSP/key_irq/driver/src/bsp_key_driver_irq.c</span>
+<pre><code>            key_press_event.edge_type    =    p_key_press_event-&gt;edge_type;
+            key_press_event.trigger_tick = p_key_press_event-&gt;trigger_tick;
+
+            printf("key_press_event.trigger_tick = [%d]\r\n",
+                                 key_press_event.trigger_tick);</code></pre>
+<p>注意这两行：<strong>零拷贝的收货动作</strong>。<code>p_key_press_event</code> 只是指向共享缓冲区的指针，任务第一时间把里面的两个字段<strong>抄写</strong>到自己的局部变量 <code>key_press_event</code> 里。抄写完成后，这块缓冲区对任务来说就"用完了"，中断下次可以安全地复用它——这就是"所有权"的交接，第 6 章详谈。</p>
+
+<span class="codefile">BSP/key_irq/driver/src/bsp_key_driver_irq.c</span>
+<pre><code>            if( frist_trigger_tick  == key_press_event.trigger_tick )
+            {
+                printf( "equal tick error \r\n");
+                continue;
+            }
+
+            if( RASING  == key_press_event.edge_type &amp;&amp;
+                0       ==                event_index )
+            {
+                frist_trigger_tick  = key_press_event.trigger_tick;
+                printf("key RASING fetched! error!");
+            }
+            if( FAILING == key_press_event.edge_type &amp;&amp;
+                0       ==                event_index)
+            {
+                printf("key FAILING fetched! first\r\n");
+                //chang the index for chaging the state machine
+                event_index += 1;
+
+                //Mark the first tick when event coming
+                frist_trigger_tick  = key_press_event.trigger_tick;
+            }</code></pre>
+<p>白话：</p>
+<ol>
+  <li><strong>去重</strong>：如果新事件的时刻和上一次完全一样，认为是重复/异常事件，丢弃（continue）。</li>
+  <li><strong>空闲时收到上升沿</strong>（RASING 且 event_index==0）：理论上不该发生（没人按着键怎么会松开？），多半是抖动残渣，记录时刻、打印 "error" 提示，但不改变状态。</li>
+  <li><strong>空闲时收到下降沿</strong>（FAILING 且 event_index==0）：一次按下的开始！状态机从 0 推到 1，记下按下的时刻。注意此刻<strong>不做任何结论</strong>——是短按还是长按，要等松手那一刻才知道。</li>
+</ol>
+
+<h3>4.4.6 key_task_func（下）：松手判定——消抖、短按、长按</h3>
+<p>这是按下之后的"结账"环节，发生在状态 1 收到上升沿（松手）时：</p>
+<span class="codefile">BSP/key_irq/driver/src/bsp_key_driver_irq.c</span>
+<pre><code>            if( RASING  == key_press_event.edge_type &amp;&amp;
+                1       ==                event_index )
+            {
+                printf("key RASING after the falling ");
+                //1.1.1 if the interval in new key event between two key
+                // is less than 10ms,
+                if ( key_press_event.trigger_tick - frist_trigger_tick &lt; 10)
+                {
+                    // 1.1.1.1 the new key press event is not valid
+                    printf( "Invalid key fetched "
+                            " at [%d] tick \r\n",  HAL_GetTick());
+                    frist_trigger_tick  = key_press_event.trigger_tick;
+                    event_index = 0;
+                    continue;
+                }</code></pre>
+<p><strong>软件消抖</strong>就这三行。机械按键按下/松开的瞬间，触点会像皮球落地一样"弹跳"几毫秒，电平忽高忽低，可能产生一串假边沿。这里的判据：从"按下"到"松开"不足 10ms 的，不是人能干出来的事（人手最快也得几十 ms），判定为抖动，丢弃事件、状态机回 0。<strong>用时间戳消抖的好处是不必让任务干等延时，抖动事件来了扔掉就行。</strong></p>
+<span class="codefile">BSP/key_irq/driver/src/bsp_key_driver_irq.c</span>
+<pre><code>                if ( (key_press_event.trigger_tick - frist_trigger_tick) \
+                                                           &lt; short_press_time )
+                {
+                    // 1.1.2.1.1.1 count this click, then wait inside the
+                    // more_press window for a possible next press
+                    click_count += 1;
+
+                    printf( "key click counted [%d] times"
+                            " at [%d] tick \r\n",
+                                     click_count,
+                                    HAL_GetTick());
+
+                    frist_trigger_tick  = key_press_event.trigger_tick;
+                    release_tick        = key_press_event.trigger_tick;
+                    event_index = 0;
+
+                    /* restore the EXTI state machine to falling edge */
+                    irq_type = FALING_TYPE;
+                    GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+                    GPIO_InitStruct.Pin = Key_Pin;
+                    GPIO_InitStruct.Mode = GPIO_MODE_IT_FALLING;
+                    GPIO_InitStruct.Pull = GPIO_PULLUP;
+                    HAL_GPIO_Init(Key_GPIO_Port, &amp;GPIO_InitStruct);
+
+                    continue;
+                }</code></pre>
+<p>按住时间超过 10ms 但不足 500ms → 这是一次有效的"短按点击"：</p>
+<ol>
+  <li><code>click_count += 1</code>：数一次。但<strong>注意：此刻还不上报！</strong>因为用户可能马上再按一下凑成双击。</li>
+  <li>记下松手时刻到 <code>release_tick</code>——多击时间窗从这一刻起算。</li>
+  <li>状态机回 0，并把中断边沿重新设为下降沿（等下一次按下）。其实中断回调在上升沿分支里已经设过一次（见 4.4.7），这里是"双保险"。</li>
+  <li><code>continue</code> 回到循环开头——此时 click_count &gt; 0，任务会按 4.4.4 节算出的"剩余窗口时间"去睡觉等待。</li>
+</ol>
+<span class="codefile">BSP/key_irq/driver/src/bsp_key_driver_irq.c</span>
+<pre><code>                if ( (key_press_event.trigger_tick - frist_trigger_tick) \
+                                                           &gt; short_press_time )
+                {
+                    // 1.1.2.1.2.1 send the short press message to key_queue
+                    key_press_status_t key_result = KEY_LONG_PRESSED;
+
+                    if ( pdTRUE == xQueueSendToBack(         key_queue,
+                                                           &amp;key_result,
+                                                           0))
+                    {
+                        printf( "key_result send long press successfully"
+                                " at [%d] tick \r\n",
+                                               HAL_GetTick());
+                        frist_trigger_tick  = key_press_event.trigger_tick;
+                        event_index = 0;
+
+                        /* a long press consumes the whole click sequence */
+                        click_count = 0;
+                        /* ...恢复下降沿的代码与上面相同，略... */
+                    }</code></pre>
+<p>按住超过 500ms → <strong>长按</strong>。长按不需要等时间窗（按住多久就是多久，不存在"双击长按"），所以立刻把 <code>KEY_LONG_PRESSED</code> 发进 <code>key_queue</code>，并且 <code>click_count = 0</code>——长按"吃掉"了之前累计的所有点击，一笔勾销。</p>
+
+<h3>4.4.7 key_task_func（尾）：窗口超时——数出单击/双击/多击</h3>
+<p>当 <code>xQueueReceive</code> 超时返回（等不到新边沿事件），说明时间窗关上了，该数票了：</p>
+<span class="codefile">BSP/key_irq/driver/src/bsp_key_driver_irq.c</span>
+<pre><code>        else
+        {
+            //2. the more_press window expired with no new press,
+            //   report the accumulated click count to key_queue
+            key_press_status_t key_result = KEY_MULTI_PRESSED;
+
+            if      ( 1 == click_count )
+            {
+                key_result = KEY_SINGLE_PRESSED;
+            }
+            else if ( 2 == click_count )
+            {
+                key_result = KEY_DOUBLE_PRESSED;
+            }
+            else
+            {
+                key_result = KEY_MULTI_PRESSED;
+            }
+
+            if ( pdTRUE == xQueueSendToBack(         key_queue,
+                                                   &amp;key_result,
+                                                           0))
+            {
+                printf( "key_result send [%d] click(s) successfully"
+                        " at [%d] tick \r\n",
+                                       click_count,
+                                      HAL_GetTick());
+            }
+            ...
+            click_count = 0;
+        }</code></pre>
+<p>逻辑清晰得像唱票：窗口内一共数到 1 次点击 → 单击；2 次 → 双击；3 次及以上 → 多击。结果通过 <code>key_queue</code>（值拷贝）发给应用任务 defaultTask，然后 <code>click_count = 0</code> 清零，准备下一轮。</p>
+<div class="note">整个多击检测没有用任何软件定时器，全靠"<strong>队列接收的超时时间</strong>"充当闹钟——窗口内收到新事件就继续累计，超时就是窗口关闭。这是 FreeRTOS 编程里非常典型、非常省资源的一种写法。</div>
+
+<h3>4.4.8 HAL_GPIO_EXTI_Callback：中断里的零拷贝发送</h3>
+<p>这个函数就是头文件里 <code>KEY_CALLBACK</code> 宏展开的那个。它在 EXTI 中断里执行，全项目对时间最敏感的地方。先看它的"仓库"：</p>
+<span class="codefile">BSP/key_irq/driver/src/bsp_key_driver_irq.c</span>
+<pre><code>KEY_CALLBACK 
+{
+    BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+
+    static key_press_event_t key_press_event_1 =     /* .data section */
+    {
+        .edge_type    = FAILING,
+        .trigger_tick = 0
+    };
+    static key_press_event_t key_press_event_2 =     /* .data section */
+    {
+        .edge_type    = RASING,
+        .trigger_tick = 0
+    };
+
+    key_press_event_t * p_key_press_event_1 = &amp;key_press_event_1;
+    key_press_event_t * p_key_press_event_2 = &amp;key_press_event_2;</code></pre>
+<p>这里是零拷贝的精髓，务必逐句理解：</p>
+<ul>
+  <li><code>static</code> 修饰的两个结构体：<strong>寿命长、位置固定</strong>。static 局部变量不在栈上，而在 .data 数据段，从开机到关机一直存在，地址永远有效。这就是可以安全地把它们的地址交给别人的根本原因。</li>
+  <li>为什么要<strong>两个</strong>缓冲区？因为按下（下降沿）和松开（上升沿）可能接连发生、前后脚进队列。如果共用一个缓冲区，第二次中断会把第一次还没被任务取走的数据覆盖掉。两个专用仓库，一个专存"按下"，一个专存"松开"，互不干扰。</li>
+  <li><code>edge_type</code> 在定义时就固定写死了（1 号永远是 FAILING，2 号永远是 RASING），中断里只需要更新 <code>trigger_tick</code> 一个字段。</li>
+</ul>
+<span class="codefile">BSP/key_irq/driver/src/bsp_key_driver_irq.c</span>
+<pre><code>    if ( FALING_TYPE == irq_type )
+    {
+        if ( NULL == inter_key_queue )
+        {
+            printf( "inter_key_queue not created"
+                    " at [%d] tick \r\n",
+                                   HAL_GetTick());
+        }
+
+        key_press_event_1.trigger_tick = HAL_GetTick();
+        if ( pdTRUE == xQueueSendToBackFromISR(            inter_key_queue,
+                                                          &amp;p_key_press_event_1,
+                                                    &amp;xHigherPriorityTaskWoken ))
+        {
+            printf( "key_press_event send FALING_event successfully"
+                    " at [%d] tick \r\n",
+                                   HAL_GetTick());
+        }
+    /*
+    1.1 changing the irq type
+    */
+        irq_type = RASING_TYPE;
+    /*
+    1.2 changing the GPIO irq trigger type
+    */
+        GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+        GPIO_InitStruct.Pin = Key_Pin;
+        GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING;
+        GPIO_InitStruct.Pull = GPIO_PULLUP;
+        HAL_GPIO_Init(Key_GPIO_Port, &amp;GPIO_InitStruct);
+    }</code></pre>
+<p>下降沿（按键按下）分支的四个动作：</p>
+<ol>
+  <li><strong>盖时间戳</strong>：<code>key_press_event_1.trigger_tick = HAL_GetTick()</code>，记录按下的精确毫秒时刻。这是唯一需要现场填写的字段。</li>
+  <li><strong>发指针</strong>：<code>xQueueSendToBackFromISR(inter_key_queue, &amp;p_key_press_event_1, &amp;xHigherPriorityTaskWoken)</code>。注意第二个参数是"指针的地址"——队列从这个地址里读出 4 字节的指针值存进格子。<strong>事件本体（8 字节）原地不动，进队列的只是它的门牌号。</strong></li>
+  <li><strong>翻状态牌</strong>：<code>irq_type = RASING_TYPE</code>，记录"下次该等松开了"。</li>
+  <li><strong>改硬件触发方向</strong>：重新配置 PA0 为上升沿触发。STM32 的 EXTI 同一根线一次只能盯一种边沿，所以中断里要"转身"。</li>
+</ol>
+<p>上升沿（按键松开）分支结构完全对称：给 2 号缓冲区盖时间戳 → 发 2 号的指针 → 状态翻回 FALING_TYPE → GPIO 改回下降沿触发。</p>
+<span class="codefile">BSP/key_irq/driver/src/bsp_key_driver_irq.c</span>
+<pre><code>    /* Yield if the queue send above unblocked a higher priority task */
+    portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+}</code></pre>
+<p>最后这行非常关键：<code>xQueueSendToBackFromISR</code> 会通过 <code>xHigherPriorityTaskWoken</code> 告诉中断"我这一发，是不是把一个比你（被中断者）优先级更高的任务叫醒了？"如果是，<code>portYIELD_FROM_ISR</code> 就请求中断一返回立刻切换过去——这样按键任务能第一时间处理事件，而不是等下一个系统 Tick。第 5 章会展开讲。</p>
+<div class="warn">中断回调里调 printf 其实是个坏习惯（串口发送慢，会拉长中断时间），本例程为了教学演示保留了它。实际产品里应把日志挪到任务里打印。这个例子同时也提醒我们：<strong>ISR 要尽量短</strong>。</div>
+
+<h2>4.5 bsp_led_driver_irq.h / .c —— 接收端与 LED 闪烁</h2>
+
+<h3>4.5.1 头文件：LED 命令清单</h3>
+<span class="codefile">BSP/led_irq/driver/inc/bsp_led_driver_irq.h</span>
+<pre><code>typedef enum
+{
+  LED_ON                = 0,           /* Operation completed successfully.  */
+  LED_OFF               = 1,           /* Operation completed successfully.  */
+  LED_TOGGLE            = 2,           /* Operation completed successfully.  */
+  LED_BLINK_1_TIMES     = 3,           /* Operation completed successfully.  */
+  LED_BLINK_3_TIMES     = 4,           /* Operation completed successfully.  */
+  LED_BLINK_10_TIMES    = 5,           /* Operation completed successfully.  */
+  LED_BLINK_2_TIMES     = 6,           /* Operation completed successfully.  */
+  LED_BLINK_5_TIMES     = 7,           /* Operation completed successfully.  */
+  LED_INITED_VALUE      = 0xFF         /* Inited value                    .  */
+} led_operation_t;</code></pre>
+<p>这就是 LED 能听懂的全部"口令"：亮、灭、翻转、闪 1/2/3/5/10 次。defaultTask 发到 led_queue 里的就是这些枚举值。</p>
+
+<h3>4.5.2 为什么 LED 闪烁要拆成"两半"</h3>
+<p>先看一个"反面教材"。bsp_led_driver_irq.c 里有个直接闪烁的函数：</p>
+<span class="codefile">BSP/led_irq/driver/src/bsp_led_driver_irq.c</span>
+<pre><code>    if ( LED_BLINK_3_TIMES == led_operation )
+    {
+        //1. Make the LED blink 3 times
+        for(int i = 0; i &lt; 6; i++)
+        {
+            HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+            vTaskDelay(300);
+        }
+    }</code></pre>
+<p>这是"任务里死等"式闪烁：闪 3 次要在 LED 任务里耗 1.8 秒，这期间任务什么别的都干不了。本项目实际采用的是更漂亮的方案——<strong>把闪烁拆成"定目标"和"迈步子"两半</strong>：</p>
+<ul>
+  <li><strong>定目标</strong>（任务里）：收到"闪 N 次"命令时，只把数字 N 记到全局变量里，立刻完事。</li>
+  <li><strong>迈步子</strong>（TIM2 中断里）：每约 100ms 自动走一步，亮一下、灭一下，顺带把 N 减 1，减到 0 就停。</li>
+</ul>
+<p>记账的就是这两个 static 全局变量：</p>
+<span class="codefile">BSP/led_irq/driver/src/bsp_led_driver_irq.c</span>
+<pre><code>static uint32_t g_blink_times = 0; // 1: blink 1, 5?? blink 5
+static uint32_t g_blink_order = 0;</code></pre>
+<p><code>g_blink_times</code> 是"还欠几次没闪"，<code>g_blink_order</code> 是"当前走到第几步"（奇偶决定亮还是灭）。</p>
+
+<h3>4.5.3 led_on_off：最底层的引脚操作</h3>
+<span class="codefile">BSP/led_irq/driver/src/bsp_led_driver_irq.c</span>
+<pre><code>led_status_t led_on_off(led_operation_t led_operation)
+{
+    led_status_t ret = LED_OK;
+
+    if ( LED_ON            == led_operation )
+    {
+        //1. Make the LED ON
+        HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, GPIO_PIN_RESET);
+    }
+
+    if ( LED_OFF           == led_operation )
+    {
+        //1. Make the LED OFF
+        HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, GPIO_PIN_SET);
+    }
+
+    if ( LED_TOGGLE        == led_operation )
+    {
+        //1. Make the LED toggle
+        HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+    }
+    ...</code></pre>
+<p>注意一个细节：<code>LED_ON</code> 是写 <code>GPIO_PIN_RESET</code>（低电平），<code>LED_OFF</code> 是写 <code>GPIO_PIN_SET</code>（高电平）。因为 BlackPill 板载 LED 是<strong>低电平点亮</strong>（引脚接低，电流才流过 LED）。</p>
+
+<h3>4.5.4 led_on_off_timer_irq：只"定目标"，不动手</h3>
+<span class="codefile">BSP/led_irq/driver/src/bsp_led_driver_irq.c</span>
+<pre><code>led_status_t led_on_off_timer_irq(led_operation_t led_operation)
+{
+    led_status_t ret = LED_OK;
+
+    if ( LED_BLINK_1_TIMES  == led_operation )
+    {
+       g_blink_times = 1; // 1: blink 1, 5?? blink 5
+       g_blink_order = 0;
+    }
+    if ( LED_BLINK_2_TIMES  == led_operation )
+    {
+       g_blink_times = 2; // 1: blink 1, 5?? blink 5
+       g_blink_order = 0;
+    }
+    if ( LED_BLINK_3_TIMES  == led_operation )
+    {
+       g_blink_times = 3;
+       g_blink_order = 0;
+    }
+    if ( LED_BLINK_5_TIMES  == led_operation )
+    {
+       g_blink_times = 5;
+       g_blink_order = 0;
+    }
+    if ( LED_BLINK_10_TIMES == led_operation )
+    {
+       g_blink_times = 10;
+       g_blink_order = 0;
+    }
+
+    return ret;
+}
+</code></pre>
+<p>收到"闪 N 次"命令，它只做两件事：把 N 写进 <code>g_blink_times</code>，把步数计数 <code>g_blink_order</code> 清零。耗时微秒级，LED 任务马上可以回去等下一条命令。</p>
+
+<h3>4.5.5 led_task_func：LED 任务的日常工作</h3>
+<span class="codefile">BSP/led_irq/driver/src/bsp_led_driver_irq.c</span>
+<pre><code>void led_task_func(void *argument)
+{
+  led_status_t      led_ret          =          LED_OK;
+  led_operation_t led_value          =          LED_ON;
+
+  led_queue = xQueueCreate( 10, sizeof( led_operation_t ) );
+  if (NULL == led_queue )
+  {
+      printf("led_queue created failed \r\n");
+  }
+  else
+  {
+      printf("led_queue created successfully \r\n");
+  }
+  for(;;)
+  {
+    if( led_queue != 0 )
+        {
+            if( pdTRUE == xQueueReceive(                led_queue,
+                                                     &amp;( led_value ),
+                                                 portMAX_DELAY ) )
+            {
+                printf("received led_queue value = [%d] at time [%d] \r\n " ,
+                                                               led_value,
+                                                            HAL_GetTick());
+
+                led_ret = led_on_off_timer_irq(led_value);
+                ...
+            }
+        }
+  }
+}
+</code></pre>
+<p>LED 任务非常简单：创建 led_queue → 无限等命令（<code>portMAX_DELAY</code>，睡到有命令）→ 收到命令调 <code>led_on_off_timer_irq</code> 记个数 → 回去接着睡。真正的"闪"不在这里发生。</p>
+
+<h3>4.5.6 led_callback_in_timer：TIM2 中断里"迈步子"</h3>
+<span class="codefile">BSP/led_irq/driver/src/bsp_led_driver_irq.c</span>
+<pre><code>led_status_t led_callback_in_timer(void)
+{
+    //1.if the g_blink_times is not zero, then start blink
+    if (g_blink_times &gt; 0)
+    {
+        if (g_blink_order % 2 == 0)
+        {
+            led_on_off(LED_OFF);
+        }
+        else
+        {
+            led_on_off(LED_ON);
+            g_blink_times--;
+        }
+        g_blink_order++;
+    }
+    else
+    {
+        g_blink_order = 0;
+    }
+    return LED_OK;
+}
+</code></pre>
+<p>这个函数由 TIM2 中断约每 100ms 调用一次（调用链见 4.7 节）。它的舞步：</p>
+<ul>
+  <li>如果还欠着次数（g_blink_times &gt; 0）：偶数步 → 灭；奇数步 → 亮，并且欠款 -1。然后步数 +1。</li>
+  <li>不欠了：步数清零，歇着。</li>
+</ul>
+<p>所以一次"闪烁" = 灭（100ms）→ 亮（100ms）≈ 200ms 一个周期。闪 5 次（长按）大约要 1 秒。这种"<strong>中断里迈小步</strong>"的写法让 LED 闪烁完全不阻塞任何任务。</p>
+<div class="note"><code>g_blink_times</code> 和 <code>g_blink_order</code> 一个被任务写、一个被中断读写，属于"共享变量"。本项目节奏慢、写法简单，没有加保护；严格工程里应考虑用临界区或 volatile 修饰。第 9 章知识点清单会讲到 volatile。</div>
+
+<h2>4.6 gpio.c / usart.c / tim.c —— 外设配置参数</h2>
+
+<h3>4.6.1 gpio.c：LED 输出与按键中断输入</h3>
+<span class="codefile">Core/Src/gpio.c</span>
+<pre><code>  /* GPIO Ports Clock Enable */
+  __HAL_RCC_GPIOC_CLK_ENABLE();
+  __HAL_RCC_GPIOH_CLK_ENABLE();
+  __HAL_RCC_GPIOA_CLK_ENABLE();
+
+  /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, GPIO_PIN_RESET);
+
+  /*Configure GPIO pin : LED_Pin */
+  GPIO_InitStruct.Pin = LED_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(LED_GPIO_Port, &amp;GPIO_InitStruct);
+
+  /*Configure GPIO pin : Key_Pin */
+  GPIO_InitStruct.Pin = Key_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_IT_FALLING;
+  GPIO_InitStruct.Pull = GPIO_PULLUP;
+  HAL_GPIO_Init(Key_GPIO_Port, &amp;GPIO_InitStruct);
+
+  /* EXTI interrupt init*/
+  HAL_NVIC_SetPriority(EXTI0_IRQn, 5, 0);
+  HAL_NVIC_EnableIRQ(EXTI0_IRQn);</code></pre>
+<p>关键参数解读：</p>
+<ul>
+  <li><strong>先开时钟</strong>：STM32 每个外设都有独立的"电源开关"（时钟），用之前必须打开，否则寄存器写了也没用。LED 在 GPIOC，按键在 GPIOA。</li>
+  <li><code>GPIO_MODE_OUTPUT_PP</code>：推挽输出。大白话：引脚能有力地输出高、低两种电平，适合驱动 LED。</li>
+  <li><code>GPIO_MODE_IT_FALLING</code>：输入 + 下降沿触发外部中断。"IT" = Interrupt，"FALLING" = 高电平跌到低电平的瞬间触发。按键一按下（PA0 从上拉的高电平被接到地），立刻触发 EXTI0 中断。</li>
+  <li><code>GPIO_PULLUP</code>：内部上拉电阻。没按时引脚被"轻轻拉高"，读出来是稳定的高电平，按下时才被拉到地。没有它，引脚悬空电平会乱跳。</li>
+  <li><code>HAL_NVIC_SetPriority(EXTI0_IRQn, 5, 0)</code>：设置中断优先级为 5。这个数字不是随便选的，和 FreeRTOS 有约定，见 4.9 节和 5.4 节。</li>
+  <li><code>HAL_NVIC_EnableIRQ(EXTI0_IRQn)</code>：在 NVIC（中断总开关箱）里把 EXTI0 这一路合上闸。</li>
+</ul>
+
+<h3>4.6.2 usart.c：串口与 printf 重定向</h3>
+<span class="codefile">Core/Src/usart.c</span>
+<pre><code>  huart1.Instance = USART1;
+  huart1.Init.BaudRate = 115200;
+  huart1.Init.WordLength = UART_WORDLENGTH_8B;
+  huart1.Init.StopBits = UART_STOPBITS_1;
+  huart1.Init.Parity = UART_PARITY_NONE;
+  huart1.Init.Mode = UART_MODE_TX_RX;
+  huart1.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart1.Init.OverSampling = UART_OVERSAMPLING_16;</code></pre>
+<p>这套参数行话叫"115200, 8N1"：波特率 115200（每秒约 1.15 万个比特，串口助手里必须选一样的数）、8 个数据位、无校验、1 个停止位。收发都使能，无硬件流控。</p>
+<span class="codefile">Core/Src/usart.c</span>
+<pre><code> #ifdef __GNUC__
+     #define PUTCHAR_PROTOTYPE int _io_putchar(int ch)
+ #else
+     #define PUTCHAR_PROTOTYPE int fputc(int ch, FILE *f)
+ #endif /* __GNUC__*/
+
+ PUTCHAR_PROTOTYPE
+ {
+     HAL_UART_Transmit(&amp;huart1, (uint8_t *)&amp;ch,1,0xFFFF);
+     return ch;
+ }</code></pre>
+<p>这就是"printf 重定向"。printf 是 C 库函数，它最终靠一个叫 fputc 的"底层送信员"逐字符输出（GCC 编译器则叫 _io_putchar）。我们重写这个送信员：每来一个字符，就通过 <code>HAL_UART_Transmit</code> 从串口 1 发出去。从此 <code>printf("hello")</code> 就会出现在电脑的串口助手里。<code>0xFFFF</code> 是超时时间，表示"发不出去就一直等"。</p>
+
+<h3>4.6.3 tim.c：LED 闪烁的节拍器</h3>
+<span class="codefile">Core/Src/tim.c</span>
+<pre><code>  htim2.Instance = TIM2;
+  htim2.Init.Prescaler = 10000-1;
+  htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim2.Init.Period = 1000;
+  htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_ENABLE;</code></pre>
+<p>定时器就像一个会数数的闹钟，两个关键数：</p>
+<ul>
+  <li><code>Prescaler = 10000-1</code>：预分频器。TIM2 的输入时钟是 100MHz（APB1 为 50MHz，定时器时钟 ×2，见 2.2 节），先 ÷10000 → 计数频率 10kHz，即每 0.1ms 数一个数。寄存器里要存"分频数 - 1"，所以写 9999。</li>
+  <li><code>Period = 1000</code>：自动重装载值。数到 1000 就溢出归零并产生一次中断。0.1ms × 1001 ≈ 100ms，所以 TIM2 约每 100ms 中断一次。</li>
+</ul>
+<span class="codefile">Core/Src/tim.c</span>
+<pre><code>    /* TIM2 interrupt Init */
+    HAL_NVIC_SetPriority(TIM2_IRQn, 5, 0);
+    HAL_NVIC_EnableIRQ(TIM2_IRQn);</code></pre>
+<p>TIM2 中断优先级也设为 5，和按键 EXTI0 一样——都遵守 FreeRTOS 的"5 号红线"约定（4.9 节）。</p>
+
+<h2>4.7 stm32f4xx_it.c —— 中断入口与回调链</h2>
+<p>中断发生时，CPU 是通过一张"中断向量表"（电话簿）查到该去哪个函数的。这些函数的函数名是启动文件里定死的，不能乱改：</p>
+<span class="codefile">Core/Src/stm32f4xx_it.c</span>
+<pre><code>void EXTI0_IRQHandler(void)
+{
+  HAL_GPIO_EXTI_IRQHandler(Key_Pin);
+}</code></pre>
+<pre><code>void TIM2_IRQHandler(void)
+{
+  HAL_TIM_IRQHandler(&amp;htim2);
+}</code></pre>
+<p>每个入口函数都极其短，立刻把事情转交给 HAL 的"处理专员"。HAL 专员做两件杂事：清掉硬件的中断标志（不清就会反复进中断），然后<strong>回调</strong>用户函数。于是形成两条完整的"回调链"：</p>
+<table>
+  <tr><th>中断</th><th>调用链</th></tr>
+  <tr><td>按键 EXTI0</td><td>EXTI0_IRQHandler → HAL_GPIO_EXTI_IRQHandler(Key_Pin) → <strong>HAL_GPIO_EXTI_Callback</strong>（即 bsp_key_driver_irq.c 里的 KEY_CALLBACK）→ 发指针进 inter_key_queue → 唤醒按键任务</td></tr>
+  <tr><td>TIM2 约100ms</td><td>TIM2_IRQHandler → HAL_TIM_IRQHandler(&amp;htim2) → <strong>HAL_TIM_PeriodElapsedCallback</strong>（main.c）→ led_callback_in_timer() → LED 走一步</td></tr>
+  <tr><td>TIM1 1ms</td><td>TIM1_UP_TIM10_IRQHandler → HAL_TIM_IRQHandler(&amp;htim1) → HAL_TIM_PeriodElapsedCallback → HAL_IncTick()（HAL 毫秒计数 +1）</td></tr>
+</table>
+<p>文件里还有 NMI_Handler、HardFault_Handler 等"故障接待处"，正常情况下用不到；一旦程序跑飞进了 HardFault_Handler 的死循环，说明出了严重错误（比如访问了非法地址——第 11 章的实验会故意制造一个）。</p>
+
+<h2>4.8 stm32f4xx_hal_timebase_tim.c —— HAL 的 1ms 心跳</h2>
+<p>HAL 库内部很多超时机制（比如 HAL_UART_Transmit 的超时参数）都依赖 <code>HAL_GetTick()</code>。默认它由 SysTick 提供，但 SysTick 已被 FreeRTOS 征用作调度 Tick，于是 CubeMX 让 TIM1 来代班：</p>
+<span class="codefile">Core/Src/stm32f4xx_hal_timebase_tim.c</span>
+<pre><code>  /* Initialize TIMx peripheral as follow:
+   * Period = [(TIM1CLK/1000) - 1]. to have a (1/1000) s time base.
+   * Prescaler = (uwTimclock/1000000 - 1) to have a 1MHz counter clock.
+   * ClockDivision = 0
+   * Counter direction = Up
+   */
+  htim1.Init.Period = (1000000U / 1000U) - 1U;
+  htim1.Init.Prescaler = uwPrescalerValue;</code></pre>
+<p>TIM1 时钟 100MHz，预分频 ÷100 → 1MHz 计数（每 1µs 数一个数），数到 1000 溢出 → 正好 1ms 一次中断，优先级设为 15（最低）。每次中断 <code>HAL_IncTick()</code> 让 HAL 的毫秒计数器 +1。本项目按键消抖的 10ms、多击窗口的 500ms，全都是拿这个计数器量的。</p>
+
+<h2>4.9 FreeRTOSConfig.h —— 关键宏解读</h2>
+<p>这个文件是 FreeRTOS 内核的"性格设置表"，编译内核时生效。挑 7 个和本项目关系最密切的讲：</p>
+<span class="codefile">Core/Inc/FreeRTOSConfig.h</span>
+<pre><code>#define configUSE_PREEMPTION                     1
+#define configTICK_RATE_HZ                       ((TickType_t)1000)
+#define configMAX_PRIORITIES                     ( 56 )
+#define configMINIMAL_STACK_SIZE                 ((uint16_t)128)
+#define configTOTAL_HEAP_SIZE                    ((size_t)15360)
+#define configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY 5
+#define configUSE_MUTEXES                        1</code></pre>
+<table>
+  <tr><th>宏</th><th>值</th><th>大白话解释</th></tr>
+  <tr><td>configUSE_PREEMPTION</td><td>1</td><td>开启<strong>抢占式调度</strong>：高优先级任务一就绪，立刻把 CPU 从低优先级任务手里抢过来</td></tr>
+  <tr><td>configTICK_RATE_HZ</td><td>1000</td><td>FreeRTOS 系统 Tick 每秒 1000 次（1ms 一次），osDelay(1) 最短就是约 1ms</td></tr>
+  <tr><td>configMAX_PRIORITIES</td><td>56</td><td>任务优先级可以有 0~55 共 56 级，数字越大优先级越高。本项目三个任务都在 osPriorityNormal（中间档）</td></tr>
+  <tr><td>configMINIMAL_STACK_SIZE</td><td>128</td><td>最小任务栈 128 字（512 字节），本项目三个任务的栈都取的这个值（128*4 字节）</td></tr>
+  <tr><td>configTOTAL_HEAP_SIZE</td><td>15360</td><td>FreeRTOS 的"公共内存池"15KB。xQueueCreate、osThreadNew 的内存都从这里分</td></tr>
+  <tr><td>configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY</td><td>5</td><td>"5 号红线"：中断优先级数值 ≥5 的中断里才允许调用 FromISR 结尾的 FreeRTOS API。所以按键 EXTI0 和 TIM2 都被设为 5</td></tr>
+  <tr><td>configUSE_MUTEXES</td><td>1</td><td>启用互斥锁功能（本例程没用到，是系列里其他例程需要的）</td></tr>
+</table>
+<div class="warn">中断优先级的数字"越小越急"：0 最急，15 最缓。FreeRTOS 规定：想在 ISR 里调 <code>xQueueSendToBackFromISR</code> 这类函数，该中断的优先级数值必须 ≥ configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY（即不能比 5 更急）。本项目 EXTI0 和 TIM2 都设成 5，正好压线，合法。</div>
+
+<!-- ==================== 第 5 章 ==================== -->
+<h1>第 5 章 任务分配与调度</h1>
+
+<h2>5.1 任务清单</h2>
+<p>本项目一共 3 个用户任务（另外还有 FreeRTOS 自动创建的空闲任务 idle task）：</p>
+<table>
+  <tr><th>任务名</th><th>入口函数</th><th>优先级</th><th>栈大小</th><th>职责</th><th>平时阻塞在哪个 API</th></tr>
+  <tr><td>defaultTask</td><td>StartDefaultTask（freertos.c）</td><td>osPriorityNormal</td><td>512 字节</td><td>中转站：收按键结果 → 翻译成 LED 命令发出</td><td>xQueueReceive(key_queue, portMAX_DELAY)</td></tr>
+  <tr><td>key_Task</td><td>key_task_func（bsp_key_driver_irq.c）</td><td>osPriorityNormal</td><td>512 字节</td><td>分析员：收边沿事件 → 消抖 → 判定单击/双击/多击/长按</td><td>xQueueReceive(inter_key_queue, 窗口剩余时间)</td></tr>
+  <tr><td>led_Task</td><td>led_task_func（bsp_led_driver_irq.c）</td><td>osPriorityNormal</td><td>512 字节</td><td>记账员：收 LED 命令 → 记下"还欠几次闪烁"</td><td>xQueueReceive(led_queue, portMAX_DELAY)</td></tr>
+</table>
+<div class="note">三个任务优先级相同，谁也抢不了谁，同优先级之间靠"时间片轮转"公平轮流。但因为它们绝大多数时间都在阻塞睡觉（等队列），几乎不存在抢 CPU 的场面。</div>
+
+<h2>5.2 FreeRTOS 调度扫盲</h2>
+<h3>5.2.1 任务是什么</h3>
+<p>大白话：任务就是"一个有自己办公桌（栈）、自己能从头干到尾的小程序"。普通单片机程序只有一个 main 从头跑到尾；有了 FreeRTOS，你可以写出好几个"互不打扰的小程序"，调度器让它们在同一个 CPU 上轮流跑，快得看起来像是同时在跑。</p>
+<h3>5.2.2 抢占式调度</h3>
+<p>大白话：<strong>谁官大谁先说话，官大的一来，官小的立刻闭嘴让位。</strong>每个任务有优先级数字，高优先级任务一旦"就绪"（想干活且能干活），调度器立刻暂停当前低优先级任务，把 CPU 交给它。本项目的 configUSE_PREEMPTION=1 就是开启了这个规则。生活比喻：医院里普通门诊看得好好的，急救病人一推进来，医生立刻先去救急救的。</p>
+<h3>5.2.3 时间片轮转</h3>
+<p>大白话：<strong>官一样大，就排排坐、分果果。</strong>同优先级的任务，调度器给每人一小段时间（一个 Tick，本项目 1ms），时间到了换下一个，循环往复。本项目三个任务同为 Normal 级，如果它们同时都想干活，就靠时间片轮转分配 CPU。</p>
+<h3>5.2.4 Tick 是什么</h3>
+<p>大白话：Tick 是 FreeRTOS 的"心跳节拍"。SysTick 定时器每 1ms 打断 CPU 一次（configTICK_RATE_HZ=1000），调度器借这个机会检查："有没有谁睡够了该醒了？有没有更高优先级的就绪了？要不要换人？"任务的延时（osDelay）、队列的超时等待，全是用 Tick 数的。</p>
+<h3>5.2.5 任务的四种状态</h3>
+<p>大白话先给比喻——把任务想成餐厅厨师：</p>
+<table>
+  <tr><th>状态</th><th>准确定义</th><th>生活比喻</th></tr>
+  <tr><td>运行态 Running</td><td>正占用 CPU 执行中</td><td>正在灶台上炒菜的厨师</td></tr>
+  <tr><td>就绪态 Ready</td><td>想干活、能干活，但 CPU 被别人占着，排队中</td><td>菜配好了、站在灶台边等位的厨师</td></tr>
+  <tr><td>阻塞态 Blocked</td><td>在等某件事（等队列、等延时到点），期间完全不要 CPU</td><td>坐在休息室等外卖员送货上门的厨师——不占灶台</td></tr>
+  <tr><td>挂起态 Suspended</td><td>被人为"叫停"（vTaskSuspend），叫回来才继续</td><td>被经理叫去办公室谈话的厨师，谈完才回来</td></tr>
+</table>
+<p>本项目用不到挂起态，前三个状态每天都在上演。</p>
+
+<h2>5.3 本项目任务状态转换分析</h2>
+<p>以 defaultTask 为例，它的一生在两个状态之间来回跳：</p>
+<ul>
+  <li><strong>就绪 → 运行</strong>：key_queue 里被 key_Task 塞进一个结果，阻塞结束，一旦轮到它就进入运行态，printf + 转发 led_queue，几微秒干完。</li>
+  <li><strong>运行 → 阻塞</strong>：干完活回到 <code>xQueueReceive(key_queue, portMAX_DELAY)</code>，队列空着 → 进入阻塞态睡觉，让出 CPU。</li>
+  <li><strong>阻塞 → 就绪</strong>：队列来货的那个瞬间，调度器把它从阻塞名单挪到就绪名单。</li>
+</ul>
+<p>key_Task 稍微特别一点：它阻塞时的等待时间不是无限长，而是"多击窗口剩余时间"（见 4.4.4 节），所以它除了被"队列来货"唤醒，还会被"窗口闹钟到点"唤醒——超时返回后进 else 分支结算 click_count。led_Task 则是最单纯的：等命令、记个账、接着睡。</p>
+<div class="tip"><strong>阻塞（Blocked）是 RTOS 程序省 CPU 的关键</strong>。阻塞中的任务一个指令都不执行、不耗一丝 CPU。本项目 99.9% 的时间里三个任务全在阻塞，CPU 几乎全在空闲任务里"打盹"——这就是 RTOS 程序的正确形态："没事就睡觉，有事被叫醒"。</div>
+
+<h2>5.4 中断与任务的关系</h2>
+<h3>5.4.1 ISR 要短</h3>
+<p>大白话：中断是"闯进会议室的急报员"。他一进来，所有人（所有任务）都得停下手里的活听他说。如果他说个没完，整个公司就瘫痪了。所以铁律：<strong>中断服务函数（ISR）要尽可能地短</strong>，急报员只该喊一句"着火了，地址是 XX"就走，灭火的事交给消防员（任务）慢慢干。本项目的 EXTI 回调就是典范：盖个时间戳、发个指针、翻个边沿，立刻退出——分析按键这种"慢活"全丢给 key_Task。</p>
+<h3>5.4.2 FromISR 系列 API 的意义</h3>
+<p>细心的读者已经发现：中断里发队列用的是 <code>xQueueSendToBackFromISR</code>，任务里用的是 <code>xQueueSendToBack</code>，两个版本。为什么？因为中断这个"会议室"规矩特殊：</p>
+<ul>
+  <li>普通版 API 在"队列满了"时可能会让调用者<strong>阻塞睡觉</strong>——但中断里绝对不允许睡觉（急报员不能躺在会议室睡觉）。FromISR 版永远不阻塞，满了就直接返回失败。</li>
+  <li>FromISR 版不会在中断里直接切换任务，而是通过 <code>xHigherPriorityTaskWoken</code> 参数"递条子"告诉调用者"出去之后建议换人"，配合 <code>portYIELD_FROM_ISR</code> 在中断出口处切换。</li>
+  <li>只有优先级数值 ≥ 5（configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY）的中断才允许调用 FromISR API——所以 EXTI0 和 TIM2 都老老实实设成了 5。</li>
+</ul>
+<p>这套"中断收货、任务干活"的分工，行话叫<strong>延迟中断处理（Deferred Interrupt Processing）</strong>，是 RTOS 的标准姿势。</p>
+
+<!-- ==================== 第 6 章 ==================== -->
+<h1>第 6 章 任务间通信专题——零拷贝队列</h1>
+
+<h2>6.1 先回顾：普通队列（值拷贝）</h2>
+<p>队列是 FreeRTOS 里任务之间（或中断与任务之间）传数据的"传送带"。普通队列的工作方式是<strong>值拷贝</strong>：</p>
+<ul>
+  <li>发送方调用 <code>xQueueSendToBack(queue, &amp;data, ...)</code> 时，队列把 data 里的内容<strong>整个复制</strong>一份，存进自己的格子。</li>
+  <li>接收方调用 <code>xQueueReceive(queue, &amp;buf, ...)</code> 时，队列把格子里的内容<strong>再复制</strong>一份到 buf。</li>
+</ul>
+<p>本项目里 key_queue 和 led_queue 就是普通队列：</p>
+<span class="codefile">BSP/key_irq/driver/src/bsp_key_driver_irq.c</span>
+<pre><code>    key_queue       = xQueueCreate( 10, sizeof( key_press_status_t ));</code></pre>
+<span class="codefile">Core/Src/freertos.c</span>
+<pre><code>                led_operation_t led_value          =       LED_BLINK_1_TIMES;
+                ...
+                if ( pdTRUE == xQueueSendToBack(          led_queue,
+                                                      &amp;( led_value ),
+                                                    ( TickType_t )0))</code></pre>
+<p>注意 <code>led_value</code> 是个<strong>局部变量</strong>，用完就消失——但因为队列复制的是"值"，数据已经安全地躺在队列格子里了，局部变量消失毫无影响。这就是值拷贝让人省心的地方。</p>
+
+<h2>6.2 零拷贝是什么</h2>
+<p>大白话先上比喻：<strong>值拷贝像寄包裹</strong>——东西整个打包交给快递公司（队列）转运；<strong>零拷贝像发取件码</strong>——东西就放在快递柜（共享缓冲区）里一动不动，只把"取件码"（指针/地址）发给对方，对方凭码自己开柜取货。</p>
+<p>准确定义：零拷贝队列里存的不是数据本体，而是<strong>指向数据的指针</strong>。发送方把数据写在一块固定的内存里，然后只把这块内存的地址（4 字节）放进队列；接收方拿到地址后直接去那块内存读数据。数据从头到尾没被复制过，所以叫"零拷贝"。</p>
+<p>本项目的零拷贝队列创建代码：</p>
+<span class="codefile">BSP/key_irq/driver/src/bsp_key_driver_irq.c</span>
+<pre><code>    inter_key_queue = xQueueCreate( 10, sizeof( key_press_event_t * ));</code></pre>
+<p><code>sizeof(key_press_event_t *)</code> —— 格子的尺寸是"一个指针的大小"（32 位 MCU 上 4 字节）。对比旁边 key_queue 的 <code>sizeof(key_press_status_t)</code>（枚举值本体），差别一目了然。</p>
+
+<h2>6.3 为什么用零拷贝</h2>
+<ul>
+  <li><strong>省时间</strong>：假如要传的数据是 1KB 的采样缓冲区，值拷贝意味着发送时复制 1KB、接收时再复制 1KB；零拷贝只复制 4 字节指针。数据越大，差距越夸张。</li>
+  <li><strong>省内存</strong>：值拷贝要求队列开得出"格子数 × 数据大小"的内存。10 格 × 1KB = 10KB 的队列内存，在 configTOTAL_HEAP_SIZE 只有 15KB 的本项目里根本开不起；零拷贝队列 10 格 × 4 字节 = 40 字节。</li>
+  <li><strong>中断里更快</strong>：ISR 要短（5.4 节），复制 4 字节指针比复制一大块数据快得多，中断能更快退出。</li>
+</ul>
+<p>本项目传的事件其实只有 8 字节，值拷贝也完全吃得消——作者在这里用零拷贝，主要是为了<strong>教学演示这套手法</strong>，为将来传大缓冲区（比如一串串口数据、一屏图像）打基础。</p>
+
+<h2>6.4 代价与风险：所有权</h2>
+<p>零拷贝的麻烦全在一个问题上：<strong>数据本体只有一份，谁负责它？</strong>这叫"缓冲区所有权"。</p>
+<ul>
+  <li><strong>风险一：内容被提前改写</strong>。发送方把指针发出去了，接收方还没取，发送方又往同一块缓冲区写新数据——接收方取到的就是"被调包的"数据。</li>
+  <li><strong>风险二：指针失效</strong>。如果指针指向的是发送函数的<strong>局部变量</strong>，函数一返回局部变量就被销毁，地址成了"拆掉的房子的门牌号"，接收方按地址找过去就是垃圾数据甚至 HardFault。</li>
+</ul>
+<div class="warn"><strong>铁律：队列里发指针时，指针必须指向"寿命足够长"的内存</strong>——static 变量、全局变量、或从堆里申请且有人负责释放的内存。绝对不许指向局部变量！第 11 章实验三会带你故意犯一次这个错误，观察后果。</div>
+
+<h2>6.5 本项目代码逐段讲</h2>
+<h3>6.5.1 缓冲区怎么定义</h3>
+<span class="codefile">BSP/key_irq/driver/src/bsp_key_driver_irq.c</span>
+<pre><code>    static key_press_event_t key_press_event_1 =     /* .data section */
+    {
+        .edge_type    = FAILING,
+        .trigger_tick = 0
+    };
+    static key_press_event_t key_press_event_2 =     /* .data section */
+    {
+        .edge_type    = RASING,
+        .trigger_tick = 0
+    };</code></pre>
+<p>两个 <code>static</code> 结构体，注释里特意标注了 <code>/* .data section */</code>：它们住在数据段，开机就有、关机才没，地址终生有效——满足"寿命足够长"的铁律。用两个是因为按下、松开两类事件可能前后脚排队，各占一仓，互不覆盖。1 号仓的 edge_type 在出生时就写死 FAILING，2 号写死 RASING，中断里只需要盖时间戳。</p>
+<h3>6.5.2 发送方（ISR）怎么写入并发送指针</h3>
+<span class="codefile">BSP/key_irq/driver/src/bsp_key_driver_irq.c</span>
+<pre><code>        key_press_event_1.trigger_tick = HAL_GetTick();
+        if ( pdTRUE == xQueueSendToBackFromISR(            inter_key_queue,
+                                                          &amp;p_key_press_event_1,
+                                                    &amp;xHigherPriorityTaskWoken ))</code></pre>
+<p>两步：① 往 1 号仓里盖时间戳（写入数据本体）；② 把"1 号仓的地址"放进队列。注意第二个参数 <code>&amp;p_key_press_event_1</code> 是指针变量的地址——队列从这里把 4 字节的"仓地址"复制进格子。<strong>数据本体没动，动的只有门牌号。</strong></p>
+<h3>6.5.3 接收方（任务）怎么取用</h3>
+<span class="codefile">BSP/key_irq/driver/src/bsp_key_driver_irq.c</span>
+<pre><code>        if( pdTRUE == xQueueReceive(           inter_key_queue,
+                                          &amp;( p_key_press_event ),
+                                                wait_time ) )
+        {
+            key_press_event.edge_type    =    p_key_press_event-&gt;edge_type;
+            key_press_event.trigger_tick = p_key_press_event-&gt;trigger_tick;</code></pre>
+<p>① 从队列取出"门牌号"存进 <code>p_key_press_event</code>；② 顺着门牌号把仓库里的两个字段<strong>抄写</strong>到任务自己的局部变量 <code>key_press_event</code>。从抄写完成这一刻起，任务对仓库再无依赖——这就是接收方"归还所有权"的方式。</p>
+<h3>6.5.4 双方如何约定缓冲区复用</h3>
+<p>本项目的约定非常朴素但有效：</p>
+<table>
+  <tr><th>阶段</th><th>1 号仓（下降沿）归谁</th><th>2 号仓（上升沿）归谁</th></tr>
+  <tr><td>中断盖戳前</td><td>ISR（可以写）</td><td>ISR（可以写）</td></tr>
+  <tr><td>指针进队到任务抄完前</td><td>任务（ISR 不许碰）</td><td>任务（ISR 不许碰）</td></tr>
+  <tr><td>任务抄完后</td><td>还给了 ISR，下次中断可复用</td><td>还给了 ISR，下次中断可复用</td></tr>
+</table>
+<p>为什么不会撞车？物理事实：同一条 EXTI 线，按下事件必须等下一次按下才会再发生，而"下一次按下"必然晚于"本次松手"——按键任务处理速度是微秒级的，远远快于人手的毫秒级。加上队列有 10 格深度兜底，实际运行中缓冲区永远来得及被腾出来。这种"专用缓冲区 + 天然时序隔离"是零拷贝最简单的一种所有权方案；更复杂的系统会用"缓冲区池 + 引用计数"，那是后话。</p>
+<div class="tip">一句话记住零拷贝的所有权：<strong>谁手里捏着指针，谁就暂时拥有这块缓冲区；用完要"还"，还之前别人不许动。</strong></div>
+
+<!-- ==================== 第 7 章 ==================== -->
+<h1>第 7 章 整机运行详细分析</h1>
+
+<h2>7.1 启动流程逐步讲</h2>
+<p>从上电复位到系统正常运转，依次发生这些事：</p>
+<ol>
+  <li><strong>复位启动</strong>：CPU 从启动文件 startup_stm32f411xe.s 里的 Reset_Handler 开始跑，设置好栈、把全局变量初始化好，跳到 main()。此刻 CPU 手里只有"启动代码"这一个执行者。</li>
+  <li><strong>HAL_Init()</strong>：HAL 库初始化，TIM1 开始每 1ms 中断一次（HAL 心跳上电）。</li>
+  <li><strong>SystemClock_Config()</strong>：主频切到 100MHz。此后所有定时器、串口的时钟都以 100MHz 家族为准。</li>
+  <li><strong>MX_GPIO_Init()</strong>：PC13 输出低电平（LED 点亮一下，因为低电平点亮）、PA0 配成下降沿中断 + 上拉、EXTI0 在 NVIC 里开闸（优先级 5）。<strong>从此刻起，按按键已经能进中断了</strong>——只是队列还没创建，中断里会发现 inter_key_queue 是 NULL，打印提示。</li>
+  <li><strong>MX_USART1_UART_Init()</strong>：串口 1 就绪，printf 可用。</li>
+  <li><strong>MX_TIM2_Init() + HAL_TIM_Base_Start_IT(&amp;htim2)</strong>：TIM2 开跑，约 100ms 一次中断。此时 g_blink_times=0，LED 回调空转。</li>
+  <li><strong>osKernelInitialize() + MX_FREERTOS_Init()</strong>：内核初始化，然后 osThreadNew 三连：defaultTask、key_Task、led_Task 被创建，都处于<strong>就绪态</strong>排队。</li>
+  <li><strong>osKernelStart()</strong>：调度器点火！SysTick 开始 1ms 一跳。三个任务按就绪顺序轮流第一次运行：
+    <ul>
+      <li>defaultTask 先跑：<code>osDelay(500)</code> → 进入阻塞，睡 500ms。</li>
+      <li>key_Task 接着跑：创建 key_queue、inter_key_queue 两条队列 → 阻塞在 <code>xQueueReceive(inter_key_queue, portMAX_DELAY)</code>。串口打印 "key_queue created successfully"。</li>
+      <li>led_Task 最后跑：创建 led_queue → 阻塞在 <code>xQueueReceive(led_queue, portMAX_DELAY)</code>。打印 "led_queue created successfully"。</li>
+    </ul>
+  </li>
+  <li><strong>稳态</strong>：三个任务全部阻塞睡觉，CPU 在空闲任务里打盹。整个系统安静等待第一次按键——<strong>这套"万事俱备、只欠按键"的状态，是 RTOS 程序最美的样子</strong>。</li>
+</ol>
+<div class="note">注意启动顺序里有个小讲究：defaultTask 开头的 <code>osDelay(500)</code> 是为了等两个兄弟任务把队列建好。否则它万一先拿到按键结果去发 led_queue，会撞上 NULL 队列。虽然代码里有 NULL 检查兜底，但先睡 500ms 让风险归零，是简单又有效的"起跑让行"。</div>
+
+<h2>7.2 场景走查《一次双击的奇幻漂流》</h2>
+<p>假设系统已稳定运行，用户在 t=1000ms 时快速按了两下按键（第一下 80ms，间隔 120ms，第二下 80ms）。我们把每一毫秒发生了什么、CPU 在谁手里、其他任务什么状态，像慢镜头一样过一遍。假设所有时刻都是 HAL_GetTick 读数。</p>
+
+<h3>第一幕：第一次按下（t=1000）</h3>
+<ol>
+  <li>手指按下，PA0 电平从高被拉到低——<strong>下降沿</strong>。硬件 EXTI0 立刻打断 CPU。</li>
+  <li>CPU 跳进 <code>EXTI0_IRQHandler</code>（stm32f4xx_it.c）→ <code>HAL_GPIO_EXTI_IRQHandler(Key_Pin)</code> 清标志 → 回调 <code>HAL_GPIO_EXTI_Callback</code>（bsp_key_driver_irq.c）。</li>
+  <li>回调里 <code>irq_type == FALING_TYPE</code>，走下降沿分支：给 1 号静态缓冲区盖戳 <code>trigger_tick=1000</code> → <code>xQueueSendToBackFromISR</code> 把 1 号仓的地址放进 inter_key_queue → <code>irq_type</code> 翻成 RASING_TYPE → GPIO 改配成上升沿触发 → <code>portYIELD_FROM_ISR</code>。</li>
+  <li>队列一发，正阻塞在 inter_key_queue 上的 key_Task 被唤醒（阻塞 → 就绪）。由于中断打断了别人且 key_Task 就绪后优先级不低于任何人，中断退出后 CPU 很快切给 key_Task。</li>
+  <li><strong>此刻其他人状态</strong>：defaultTask、led_Task 阻塞睡觉中；TIM1/TIM2 心跳照常；全程只过了几微秒，手指还死死按着键，但硬件已经不再关心——它改盯上升沿了。</li>
+</ol>
+
+<h3>第二幕：key_Task 记录"按下"（t=1000 同一毫秒）</h3>
+<ol>
+  <li>key_Task 运行：从队列取出 1 号仓指针，把 <code>{FAILING, 1000}</code> 抄进局部变量，归还缓冲区。</li>
+  <li>状态机：FAILING + event_index==0 → <code>event_index=1</code>，<code>frist_trigger_tick=1000</code>。打印日志。</li>
+  <li>回到循环开头：click_count==0，所以 <code>wait_time=portMAX_DELAY</code>，再次阻塞在 inter_key_queue 上，等"松开"事件。<strong>CPU 又空了。</strong></li>
+</ol>
+
+<h3>第三幕：第一次松开（t=1080，按了 80ms）</h3>
+<ol>
+  <li>手指松开，PA0 被上拉电阻拉回高电平——<strong>上升沿</strong>。再次进 EXTI0 中断。</li>
+  <li>回调走上升沿分支：2 号静态缓冲区盖戳 <code>trigger_tick=1080</code> → 2 号仓地址进队列 → 状态翻回 FALING_TYPE → GPIO 改回下降沿触发。</li>
+  <li>key_Task 被唤醒，取出 <code>{RASING, 1080}</code>。</li>
+  <li>状态机：RASING + event_index==1 → 算账 1080-1000=80ms：
+    <ul>
+      <li>80 &lt; 10ms？否，不是抖动。</li>
+      <li>80 &lt; 500ms（short_press_time）？是！<strong>这是一次有效短按点击</strong>：<code>click_count=1</code>，<code>release_tick=1080</code>，event_index 回 0。</li>
+    </ul>
+  </li>
+  <li><strong>注意：此刻不上报"单击"！</strong>因为用户可能在凑双击。key_Task 回到循环开头：click_count&gt;0 且 event_index==0 → 窗口已过去 0ms，<code>wait_time = 500-0 = 500ms</code>。带着 500ms 闹钟阻塞在队列上。</li>
+</ol>
+
+<h3>第四幕：第二次按下（t=1200，窗口内）</h3>
+<ol>
+  <li>120ms 后手指再次按下——又一个下降沿中断。1 号仓盖戳 <code>trigger_tick=1200</code>，指针进队。</li>
+  <li>key_Task 被队列来货唤醒（闹钟还剩约 380ms，作废）。取出 <code>{FAILING, 1200}</code>：与上次时刻不同 → event_index 0→1，<code>frist_trigger_tick=1200</code>。再次阻塞等松开。</li>
+</ol>
+
+<h3>第五幕：第二次松开（t=1280）</h3>
+<ol>
+  <li>上升沿中断，2 号仓盖戳 <code>trigger_tick=1280</code>，指针进队。</li>
+  <li>key_Task 取出：1280-1200=80ms → 有效短按点击 → <code>click_count=2</code>，<code>release_tick=1280</code>。</li>
+  <li>再次回到循环开头：窗口剩余 <code>wait_time = 500ms</code>，继续等——<strong>还会有第三下吗？</strong></li>
+</ol>
+
+<h3>第六幕：窗口关闭，判定"双击"（t=1780）</h3>
+<ol>
+  <li>用户没有按第三下。500ms 闹钟走完（1280+500=1780），<code>xQueueReceive</code> 超时返回 → 进入 else 分支。</li>
+  <li>唱票：<code>click_count==2</code> → <code>key_result = KEY_DOUBLE_PRESSED</code> → <code>xQueueSendToBack(key_queue, &amp;key_result, 0)</code>（<strong>值拷贝</strong>进 key_queue）→ <code>click_count=0</code>。</li>
+  <li>key_queue 有货！阻塞其上的 defaultTask 被唤醒：取出 KEY_DOUBLE_PRESSED，printf 日志，然后 <code>led_value = LED_BLINK_2_TIMES</code>，<code>xQueueSendToBack(led_queue, &amp;led_value, 0)</code>。干完回队列上继续睡。</li>
+  <li>led_queue 有货！led_Task 被唤醒：取出 LED_BLINK_2_TIMES → <code>led_on_off_timer_irq</code> 记下 <code>g_blink_times=2, g_blink_order=0</code> → 回去继续睡。</li>
+</ol>
+
+<h3>第七幕：LED 闪 2 下（t≈1780 起约 400ms）</h3>
+<ol>
+  <li>TIM2 每约 100ms 中断：TIM2_IRQHandler → HAL_TIM_IRQHandler → HAL_TIM_PeriodElapsedCallback(main.c) → led_callback_in_timer()。</li>
+  <li>第 1 拍：order=0 偶数 → LED 灭；order→1。</li>
+  <li>第 2 拍：order=1 奇数 → LED 亮，times 2→1；order→2。</li>
+  <li>第 3 拍：order=2 偶数 → LED 灭；order→3。</li>
+  <li>第 4 拍：order=3 奇数 → LED 亮，times 1→0；order→4。</li>
+  <li>之后 times==0，歇着。用户看到 LED"灭-亮、灭-亮"闪了 2 下——双击的答卷。</li>
+</ol>
+<p>全程回顾：中断 4 次（2 按下 + 2 松开），每次只干了"盖戳 + 发指针"几微秒；所有分析都在 key_Task 里悠哉完成；两个零拷贝缓冲区各用了 2 次，没有一次冲突；defaultTask 和 led_Task 全程只各醒了一次。<strong>CPU 在这 780ms 里 99% 的时间在睡觉</strong>——这就是这套架构的功力。</p>
+
+<h2>7.3 场景走查《一次长按》</h2>
+<p>长按的剧情更简单：按下 t=2000（下降沿 → event_index=1）→ 一直不松手，没有新事件 → key_Task 无限期阻塞（注意：此时 click_count==0，所以 wait_time 是 portMAX_DELAY，任务安心睡，不存在超时结算）→ t=2600 松手（上升沿）→ 600 &gt; 500 → 立刻发 KEY_LONG_PRESSED 进 key_queue，click_count 清零 → defaultTask 转发 LED_BLINK_5_TIMES → LED 闪 5 下。长按不需要等窗口，判定是即时的。</p>
+
+<h2>7.4 场景走查《手抖按出一串抖动》</h2>
+<p>劣质按键按下瞬间触点弹跳：t=3000 下降沿（event_index=1）→ t=3005 因弹跳出现上升沿 → key_Task 算账 5ms &lt; 10ms → 判为无效抖动，丢弃，event_index 回 0 → 后续弹跳产生的零碎边沿要么时刻重复被去重、要么同样不足 10ms 被丢 → 真正稳定的松开沿到来时，才按正常流程结算。<strong>10ms 消抖门限 + 时刻去重，两道防线把弹跳挡在状态机之外。</strong></p>
+
+<!-- ==================== 第 8 章 ==================== -->
+<h1>第 8 章 图解（SVG）</h1>
+
+<h2>8.1 系统总体架构图</h2>
+<div class="figure">
+<svg width="700" height="470" viewBox="0 0 700 470" xmlns="http://www.w3.org/2000/svg" font-family="WenQuanYi Zen Hei">
+  <defs>
+    <marker id="ar1" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+      <path d="M0,0 L7,3 L0,6 Z" fill="#1c4587"/>
+    </marker>
+  </defs>
+  <!-- 层标签 -->
+  <text x="10" y="28" font-size="12" fill="#8496b0">任务层</text>
+  <text x="10" y="148" font-size="12" fill="#8496b0">队列层</text>
+  <text x="10" y="268" font-size="12" fill="#8496b0">中断层</text>
+  <text x="10" y="388" font-size="12" fill="#8496b0">硬件层</text>
+  <!-- 任务层 -->
+  <rect x="90" y="12" width="150" height="46" rx="6" fill="#e8f0fe" stroke="#1c4587" stroke-width="2"/>
+  <text x="165" y="32" font-size="13" fill="#1c4587" text-anchor="middle">key_Task</text>
+  <text x="165" y="49" font-size="11" fill="#555" text-anchor="middle">消抖+多击判定</text>
+  <rect x="300" y="12" width="150" height="46" rx="6" fill="#e8f0fe" stroke="#1c4587" stroke-width="2"/>
+  <text x="375" y="32" font-size="13" fill="#1c4587" text-anchor="middle">defaultTask</text>
+  <text x="375" y="49" font-size="11" fill="#555" text-anchor="middle">结果翻译成LED命令</text>
+  <rect x="510" y="12" width="150" height="46" rx="6" fill="#e8f0fe" stroke="#1c4587" stroke-width="2"/>
+  <text x="585" y="32" font-size="13" fill="#1c4587" text-anchor="middle">led_Task</text>
+  <text x="585" y="49" font-size="11" fill="#555" text-anchor="middle">记下闪烁次数</text>
+  <!-- 队列层 -->
+  <rect x="90" y="130" width="150" height="46" rx="4" fill="#fff" stroke="#b06000" stroke-width="2" stroke-dasharray="5 3"/>
+  <text x="165" y="149" font-size="12" fill="#b06000" text-anchor="middle">inter_key_queue</text>
+  <text x="165" y="166" font-size="11" fill="#b06000" text-anchor="middle">零拷贝：传指针</text>
+  <rect x="300" y="130" width="150" height="46" rx="4" fill="#fff" stroke="#1c4587" stroke-width="2"/>
+  <text x="375" y="149" font-size="12" fill="#1c4587" text-anchor="middle">key_queue</text>
+  <text x="375" y="166" font-size="11" fill="#555" text-anchor="middle">值拷贝：按键结果</text>
+  <rect x="510" y="130" width="150" height="46" rx="4" fill="#fff" stroke="#1c4587" stroke-width="2"/>
+  <text x="585" y="149" font-size="12" fill="#1c4587" text-anchor="middle">led_queue</text>
+  <text x="585" y="166" font-size="11" fill="#555" text-anchor="middle">值拷贝：LED命令</text>
+  <!-- 共享变量 -->
+  <rect x="510" y="205" width="150" height="34" rx="4" fill="#f6f8fa" stroke="#8496b0" stroke-width="1.5"/>
+  <text x="585" y="226" font-size="11" fill="#444" text-anchor="middle">g_blink_times 变量</text>
+  <!-- 中断层 -->
+  <rect x="90" y="250" width="150" height="46" rx="6" fill="#fef7e0" stroke="#b06000" stroke-width="2"/>
+  <text x="165" y="270" font-size="12" fill="#b06000" text-anchor="middle">EXTI0 中断回调</text>
+  <text x="165" y="287" font-size="11" fill="#555" text-anchor="middle">盖时间戳+发指针</text>
+  <rect x="510" y="250" width="150" height="46" rx="6" fill="#fef7e0" stroke="#b06000" stroke-width="2"/>
+  <text x="585" y="270" font-size="12" fill="#b06000" text-anchor="middle">TIM2 中断回调</text>
+  <text x="585" y="287" font-size="11" fill="#555" text-anchor="middle">LED 每100ms走一步</text>
+  <!-- 硬件层 -->
+  <rect x="90" y="370" width="120" height="40" rx="6" fill="#e6f4ea" stroke="#188038" stroke-width="2"/>
+  <text x="150" y="394" font-size="12" fill="#188038" text-anchor="middle">按键 PA0</text>
+  <rect x="510" y="370" width="120" height="40" rx="6" fill="#e6f4ea" stroke="#188038" stroke-width="2"/>
+  <text x="570" y="394" font-size="12" fill="#188038" text-anchor="middle">LED PC13</text>
+  <rect x="300" y="370" width="150" height="40" rx="6" fill="#e6f4ea" stroke="#188038" stroke-width="2"/>
+  <text x="375" y="387" font-size="11" fill="#188038" text-anchor="middle">TIM1(1ms心跳)</text>
+  <text x="375" y="402" font-size="11" fill="#188038" text-anchor="middle">USART1 日志打印</text>
+  <!-- 箭头 -->
+  <line x1="150" y1="370" x2="160" y2="300" stroke="#1c4587" stroke-width="2" marker-end="url(#ar1)"/>
+  <line x1="165" y1="250" x2="165" y2="180" stroke="#1c4587" stroke-width="2" marker-end="url(#ar1)"/>
+  <line x1="165" y1="130" x2="165" y2="62" stroke="#1c4587" stroke-width="2" marker-end="url(#ar1)"/>
+  <line x1="240" y1="35" x2="330" y2="130" stroke="#1c4587" stroke-width="2" marker-end="url(#ar1)"/>
+  <line x1="375" y1="130" x2="375" y2="62" stroke="#1c4587" stroke-width="2" marker-end="url(#ar1)"/>
+  <line x1="450" y1="35" x2="540" y2="130" stroke="#1c4587" stroke-width="2" marker-end="url(#ar1)"/>
+  <line x1="585" y1="130" x2="585" y2="62" stroke="#1c4587" stroke-width="2" marker-end="url(#ar1)"/>
+  <line x1="585" y1="58" x2="585" y2="201" stroke="#8496b0" stroke-width="2" marker-end="url(#ar1)"/>
+  <line x1="585" y1="239" x2="585" y2="246" stroke="#8496b0" stroke-width="2" marker-end="url(#ar1)"/>
+  <line x1="580" y1="296" x2="573" y2="366" stroke="#1c4587" stroke-width="2" marker-end="url(#ar1)"/>
+  <line x1="375" y1="370" x2="375" y2="300" stroke="#8496b0" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#ar1)"/>
+  <text x="382" y="340" font-size="11" fill="#8496b0">printf / HAL_GetTick</text>
+</svg>
+<div class="caption">图 1：系统总体架构图——数据从按键一路流到 LED 的全貌</div>
+</div>
+
+<h2>8.2 零拷贝数据流对比图</h2>
+<div class="figure">
+<svg width="700" height="350" viewBox="0 0 700 350" xmlns="http://www.w3.org/2000/svg" font-family="WenQuanYi Zen Hei">
+  <defs>
+    <marker id="ar2" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+      <path d="M0,0 L7,3 L0,6 Z" fill="#1c4587"/>
+    </marker>
+    <marker id="ar2b" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+      <path d="M0,0 L7,3 L0,6 Z" fill="#b06000"/>
+    </marker>
+  </defs>
+  <!-- 左：值拷贝 -->
+  <text x="175" y="24" font-size="14" fill="#1c4587" text-anchor="middle">值拷贝：数据复制进队列</text>
+  <rect x="30" y="50" width="110" height="52" rx="5" fill="#e8f0fe" stroke="#1c4587" stroke-width="2"/>
+  <text x="85" y="70" font-size="12" fill="#1c4587" text-anchor="middle">发送方</text>
+  <text x="85" y="88" font-size="11" fill="#555" text-anchor="middle">数据本体 8字节</text>
+  <rect x="195" y="50" width="110" height="52" rx="5" fill="#fff" stroke="#1c4587" stroke-width="2"/>
+  <text x="250" y="70" font-size="12" fill="#1c4587" text-anchor="middle">队列格子</text>
+  <text x="250" y="88" font-size="11" fill="#555" text-anchor="middle">存数据副本</text>
+  <rect x="230" y="150" width="110" height="52" rx="5" fill="#e8f0fe" stroke="#1c4587" stroke-width="2"/>
+  <text x="285" y="170" font-size="12" fill="#1c4587" text-anchor="middle">接收方</text>
+  <text x="285" y="188" font-size="11" fill="#555" text-anchor="middle">又一份副本</text>
+  <line x1="140" y1="76" x2="191" y2="76" stroke="#1c4587" stroke-width="2" marker-end="url(#ar2)"/>
+  <text x="165" y="68" font-size="11" fill="#b06000" text-anchor="middle">复制①</text>
+  <line x1="252" y1="102" x2="280" y2="146" stroke="#1c4587" stroke-width="2" marker-end="url(#ar2)"/>
+  <text x="300" y="130" font-size="11" fill="#b06000">复制②</text>
+  <text x="175" y="245" font-size="11" fill="#666" text-anchor="middle">数据被复制两次，占内存、费时间</text>
+  <text x="175" y="264" font-size="11" fill="#666" text-anchor="middle">例：key_queue / led_queue</text>
+  <!-- 分隔线 -->
+  <line x1="350" y1="20" x2="350" y2="330" stroke="#c9d4e2" stroke-width="1" stroke-dasharray="4 4"/>
+  <!-- 右：零拷贝 -->
+  <text x="525" y="24" font-size="14" fill="#b06000" text-anchor="middle">零拷贝：队列只传指针</text>
+  <rect x="380" y="50" width="110" height="52" rx="5" fill="#fef7e0" stroke="#b06000" stroke-width="2"/>
+  <text x="435" y="70" font-size="12" fill="#b06000" text-anchor="middle">发送方(ISR)</text>
+  <text x="435" y="88" font-size="11" fill="#555" text-anchor="middle">写入缓冲区</text>
+  <rect x="380" y="150" width="110" height="52" rx="5" fill="#e6f4ea" stroke="#188038" stroke-width="2"/>
+  <text x="435" y="170" font-size="12" fill="#188038" text-anchor="middle">共享缓冲区</text>
+  <text x="435" y="188" font-size="11" fill="#555" text-anchor="middle">数据本体不动</text>
+  <rect x="545" y="50" width="110" height="52" rx="5" fill="#fff" stroke="#b06000" stroke-width="2" stroke-dasharray="5 3"/>
+  <text x="600" y="70" font-size="12" fill="#b06000" text-anchor="middle">队列格子</text>
+  <text x="600" y="88" font-size="11" fill="#555" text-anchor="middle">只存4字节指针</text>
+  <rect x="545" y="150" width="110" height="52" rx="5" fill="#e8f0fe" stroke="#1c4587" stroke-width="2"/>
+  <text x="600" y="170" font-size="12" fill="#1c4587" text-anchor="middle">接收方(任务)</text>
+  <text x="600" y="188" font-size="11" fill="#555" text-anchor="middle">按指针取数据</text>
+  <line x1="435" y1="102" x2="435" y2="146" stroke="#b06000" stroke-width="2" marker-end="url(#ar2b)"/>
+  <text x="442" y="130" font-size="11" fill="#b06000">写入</text>
+  <line x1="490" y1="76" x2="541" y2="76" stroke="#b06000" stroke-width="2" marker-end="url(#ar2b)"/>
+  <text x="515" y="68" font-size="11" fill="#b06000" text-anchor="middle">发指针</text>
+  <line x1="600" y1="102" x2="600" y2="146" stroke="#b06000" stroke-width="2" marker-end="url(#ar2b)"/>
+  <text x="607" y="130" font-size="11" fill="#b06000">取指针</text>
+  <line x1="545" y1="176" x2="494" y2="176" stroke="#188038" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#ar2)"/>
+  <text x="520" y="168" font-size="11" fill="#188038" text-anchor="middle">按址读取</text>
+  <text x="525" y="245" font-size="11" fill="#666" text-anchor="middle">数据零复制，队列只搬 4 字节门牌号</text>
+  <text x="525" y="264" font-size="11" fill="#666" text-anchor="middle">例：inter_key_queue</text>
+</svg>
+<div class="caption">图 2：零拷贝数据流图——左为值拷贝，右为零拷贝（不送包裹只送取件码）</div>
+</div>
+
+<h2>8.3 上电启动流程图</h2>
+<div class="figure">
+<svg width="700" height="560" viewBox="0 0 700 560" xmlns="http://www.w3.org/2000/svg" font-family="WenQuanYi Zen Hei">
+  <defs>
+    <marker id="ar3" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+      <path d="M0,0 L7,3 L0,6 Z" fill="#1c4587"/>
+    </marker>
+  </defs>
+  <rect x="245" y="8" width="210" height="38" rx="18" fill="#0b5394"/>
+  <text x="350" y="32" font-size="13" fill="#fff" text-anchor="middle">上电复位 Reset_Handler</text>
+  <line x1="350" y1="46" x2="350" y2="64" stroke="#1c4587" stroke-width="2" marker-end="url(#ar3)"/>
+  <rect x="245" y="66" width="210" height="38" rx="6" fill="#e8f0fe" stroke="#1c4587" stroke-width="2"/>
+  <text x="350" y="90" font-size="12" fill="#1c4587" text-anchor="middle">HAL_Init（TIM1 心跳 1ms）</text>
+  <line x1="350" y1="104" x2="350" y2="122" stroke="#1c4587" stroke-width="2" marker-end="url(#ar3)"/>
+  <rect x="245" y="124" width="210" height="38" rx="6" fill="#e8f0fe" stroke="#1c4587" stroke-width="2"/>
+  <text x="350" y="148" font-size="12" fill="#1c4587" text-anchor="middle">SystemClock_Config 100MHz</text>
+  <line x1="350" y1="162" x2="350" y2="180" stroke="#1c4587" stroke-width="2" marker-end="url(#ar3)"/>
+  <rect x="245" y="182" width="210" height="52" rx="6" fill="#e8f0fe" stroke="#1c4587" stroke-width="2"/>
+  <text x="350" y="203" font-size="12" fill="#1c4587" text-anchor="middle">GPIO / USART1 / TIM2 初始化</text>
+  <text x="350" y="222" font-size="11" fill="#555" text-anchor="middle">PA0下降沿中断已开闸</text>
+  <line x1="350" y1="234" x2="350" y2="252" stroke="#1c4587" stroke-width="2" marker-end="url(#ar3)"/>
+  <rect x="245" y="254" width="210" height="38" rx="6" fill="#e8f0fe" stroke="#1c4587" stroke-width="2"/>
+  <text x="350" y="278" font-size="12" fill="#1c4587" text-anchor="middle">HAL_TIM_Base_Start_IT TIM2开跑</text>
+  <line x1="350" y1="292" x2="350" y2="310" stroke="#1c4587" stroke-width="2" marker-end="url(#ar3)"/>
+  <rect x="245" y="312" width="210" height="38" rx="6" fill="#e8f0fe" stroke="#1c4587" stroke-width="2"/>
+  <text x="350" y="336" font-size="12" fill="#1c4587" text-anchor="middle">osKernelInitialize 内核准备</text>
+  <line x1="350" y1="350" x2="350" y2="368" stroke="#1c4587" stroke-width="2" marker-end="url(#ar3)"/>
+  <rect x="245" y="370" width="210" height="52" rx="6" fill="#e8f0fe" stroke="#1c4587" stroke-width="2"/>
+  <text x="350" y="391" font-size="12" fill="#1c4587" text-anchor="middle">MX_FREERTOS_Init</text>
+  <text x="350" y="410" font-size="11" fill="#555" text-anchor="middle">osThreadNew 创建 3 个任务</text>
+  <line x1="350" y1="422" x2="350" y2="440" stroke="#1c4587" stroke-width="2" marker-end="url(#ar3)"/>
+  <rect x="245" y="442" width="210" height="38" rx="18" fill="#0b5394"/>
+  <text x="350" y="466" font-size="13" fill="#fff" text-anchor="middle">osKernelStart 调度器点火</text>
+  <line x1="350" y1="480" x2="350" y2="498" stroke="#1c4587" stroke-width="2" marker-end="url(#ar3)"/>
+  <rect x="215" y="500" width="270" height="48" rx="6" fill="#e6f4ea" stroke="#188038" stroke-width="2"/>
+  <text x="350" y="521" font-size="12" fill="#188038" text-anchor="middle">三任务建队列后全部阻塞睡觉</text>
+  <text x="350" y="539" font-size="11" fill="#555" text-anchor="middle">CPU 进空闲任务，静候第一次按键</text>
+  <text x="470" y="90" font-size="11" fill="#8496b0">① 硬件初始化</text>
+  <text x="470" y="336" font-size="11" fill="#8496b0">② 内核与任务</text>
+  <text x="500" y="528" font-size="11" fill="#8496b0">③ 稳态</text>
+</svg>
+<div class="caption">图 3：上电启动流程图（纵向）——从复位到系统稳态</div>
+</div>
+
+<h2>8.4 "一次双击"运行时序图</h2>
+<div class="figure">
+<svg width="700" height="430" viewBox="0 0 700 430" xmlns="http://www.w3.org/2000/svg" font-family="WenQuanYi Zen Hei">
+  <defs>
+    <marker id="ar4" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+      <path d="M0,0 L7,3 L0,6 Z" fill="#1c4587"/>
+    </marker>
+    <marker id="ar4b" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+      <path d="M0,0 L7,3 L0,6 Z" fill="#b06000"/>
+    </marker>
+  </defs>
+  <!-- 泳道 -->
+  <rect x="0" y="20" width="700" height="86" fill="#fef7e0"/>
+  <rect x="0" y="106" width="700" height="86" fill="#e8f0fe"/>
+  <rect x="0" y="192" width="700" height="86" fill="#f6f8fa"/>
+  <rect x="0" y="278" width="700" height="86" fill="#e6f4ea"/>
+  <text x="10" y="42" font-size="12" fill="#b06000">EXTI0 中断</text>
+  <text x="10" y="128" font-size="12" fill="#1c4587">key_Task</text>
+  <text x="10" y="214" font-size="12" fill="#444">defaultTask</text>
+  <text x="10" y="300" font-size="12" fill="#188038">led_Task/TIM2</text>
+  <!-- 时间轴 -->
+  <line x1="60" y1="396" x2="680" y2="396" stroke="#8496b0" stroke-width="1.5" marker-end="url(#ar4)"/>
+  <text x="640" y="418" font-size="11" fill="#8496b0">时间 tick</text>
+  <!-- 事件 1：按下 t=1000 -->
+  <rect x="80" y="46" width="100" height="40" rx="5" fill="#fff" stroke="#b06000" stroke-width="1.5"/>
+  <text x="130" y="63" font-size="11" fill="#b06000" text-anchor="middle">t=1000 按下</text>
+  <text x="130" y="79" font-size="11" fill="#555" text-anchor="middle">发1号仓指针</text>
+  <line x1="130" y1="86" x2="130" y2="122" stroke="#b06000" stroke-width="2" marker-end="url(#ar4b)"/>
+  <rect x="80" y="126" width="100" height="40" rx="5" fill="#fff" stroke="#1c4587" stroke-width="1.5"/>
+  <text x="130" y="143" font-size="11" fill="#1c4587" text-anchor="middle">记下按下</text>
+  <text x="130" y="159" font-size="11" fill="#555" text-anchor="middle">event_index=1</text>
+  <!-- 事件 2：松开 t=1080 -->
+  <rect x="215" y="46" width="100" height="40" rx="5" fill="#fff" stroke="#b06000" stroke-width="1.5"/>
+  <text x="265" y="63" font-size="11" fill="#b06000" text-anchor="middle">t=1080 松开</text>
+  <text x="265" y="79" font-size="11" fill="#555" text-anchor="middle">发2号仓指针</text>
+  <line x1="265" y1="86" x2="265" y2="122" stroke="#b06000" stroke-width="2" marker-end="url(#ar4b)"/>
+  <rect x="215" y="126" width="110" height="40" rx="5" fill="#fff" stroke="#1c4587" stroke-width="1.5"/>
+  <text x="270" y="143" font-size="11" fill="#1c4587" text-anchor="middle">80ms有效点击</text>
+  <text x="270" y="159" font-size="11" fill="#555" text-anchor="middle">count=1 开窗</text>
+  <!-- 事件 3：按下 t=1200 -->
+  <rect x="350" y="46" width="100" height="40" rx="5" fill="#fff" stroke="#b06000" stroke-width="1.5"/>
+  <text x="400" y="63" font-size="11" fill="#b06000" text-anchor="middle">t=1200 再按</text>
+  <text x="400" y="79" font-size="11" fill="#555" text-anchor="middle">窗口内!</text>
+  <line x1="400" y1="86" x2="400" y2="122" stroke="#b06000" stroke-width="2" marker-end="url(#ar4b)"/>
+  <!-- 事件 4：松开 t=1280 -->
+  <rect x="455" y="46" width="100" height="40" rx="5" fill="#fff" stroke="#b06000" stroke-width="1.5"/>
+  <text x="505" y="63" font-size="11" fill="#b06000" text-anchor="middle">t=1280 松开</text>
+  <text x="505" y="79" font-size="11" fill="#555" text-anchor="middle">发2号仓指针</text>
+  <line x1="505" y1="86" x2="505" y2="122" stroke="#b06000" stroke-width="2" marker-end="url(#ar4b)"/>
+  <rect x="420" y="126" width="130" height="40" rx="5" fill="#fff" stroke="#1c4587" stroke-width="1.5"/>
+  <text x="485" y="143" font-size="11" fill="#1c4587" text-anchor="middle">80ms有效点击</text>
+  <text x="485" y="159" font-size="11" fill="#555" text-anchor="middle">count=2 再等500ms</text>
+  <!-- 事件 5：超时 t=1780 -->
+  <rect x="575" y="126" width="115" height="52" rx="5" fill="#fff" stroke="#1c4587" stroke-width="2"/>
+  <text x="632" y="145" font-size="11" fill="#1c4587" text-anchor="middle">t=1780 超时</text>
+  <text x="632" y="161" font-size="11" fill="#1c4587" text-anchor="middle">判定: 双击!</text>
+  <text x="632" y="175" font-size="11" fill="#555" text-anchor="middle">发key_queue</text>
+  <line x1="632" y1="178" x2="632" y2="206" stroke="#1c4587" stroke-width="2" marker-end="url(#ar4)"/>
+  <!-- defaultTask -->
+  <rect x="575" y="208" width="115" height="52" rx="5" fill="#fff" stroke="#444" stroke-width="1.5"/>
+  <text x="632" y="227" font-size="11" fill="#444" text-anchor="middle">收双击结果</text>
+  <text x="632" y="243" font-size="11" fill="#555" text-anchor="middle">转发闪2次命令</text>
+  <text x="632" y="257" font-size="11" fill="#555" text-anchor="middle">进led_queue</text>
+  <line x1="632" y1="260" x2="632" y2="292" stroke="#1c4587" stroke-width="2" marker-end="url(#ar4)"/>
+  <!-- led -->
+  <rect x="575" y="294" width="115" height="52" rx="5" fill="#fff" stroke="#188038" stroke-width="2"/>
+  <text x="632" y="313" font-size="11" fill="#188038" text-anchor="middle">g_blink_times=2</text>
+  <text x="632" y="329" font-size="11" fill="#555" text-anchor="middle">TIM2每100ms走步</text>
+  <text x="632" y="343" font-size="11" fill="#188038" text-anchor="middle">LED 闪 2 下</text>
+  <!-- 说明文字 -->
+  <text x="80" y="222" font-size="11" fill="#999">（其余时间三个任务全部阻塞睡觉，CPU 在空闲任务）</text>
+  <text x="80" y="245" font-size="11" fill="#999">中断里只做：盖时间戳 → 发指针 → 翻边沿（几微秒）</text>
+</svg>
+<div class="caption">图 4："一次双击"运行时序图（泳道式）——从按下到 LED 闪 2 下</div>
+</div>
+
+<h2>8.5 FreeRTOS 任务状态机图</h2>
+<div class="figure">
+<svg width="700" height="380" viewBox="0 0 700 380" xmlns="http://www.w3.org/2000/svg" font-family="WenQuanYi Zen Hei">
+  <defs>
+    <marker id="ar5" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+      <path d="M0,0 L7,3 L0,6 Z" fill="#1c4587"/>
+    </marker>
+  </defs>
+  <!-- 状态节点 -->
+  <rect x="300" y="30" width="140" height="56" rx="28" fill="#0b5394"/>
+  <text x="370" y="54" font-size="13" fill="#fff" text-anchor="middle">运行 Running</text>
+  <text x="370" y="74" font-size="11" fill="#c9d4e2" text-anchor="middle">占用CPU执行</text>
+  <rect x="60" y="170" width="140" height="56" rx="28" fill="#e8f0fe" stroke="#1c4587" stroke-width="2"/>
+  <text x="130" y="194" font-size="13" fill="#1c4587" text-anchor="middle">就绪 Ready</text>
+  <text x="130" y="214" font-size="11" fill="#555" text-anchor="middle">排队等CPU</text>
+  <rect x="300" y="300" width="140" height="56" rx="28" fill="#fef7e0" stroke="#b06000" stroke-width="2"/>
+  <text x="370" y="324" font-size="13" fill="#b06000" text-anchor="middle">阻塞 Blocked</text>
+  <text x="370" y="344" font-size="11" fill="#555" text-anchor="middle">等队列/等闹钟</text>
+  <rect x="540" y="170" width="140" height="56" rx="28" fill="#f6f8fa" stroke="#8496b0" stroke-width="2"/>
+  <text x="610" y="194" font-size="13" fill="#555" text-anchor="middle">挂起 Suspended</text>
+  <text x="610" y="214" font-size="11" fill="#555" text-anchor="middle">被人为叫停</text>
+  <!-- 就绪<->运行 -->
+  <path d="M 200 180 C 260 150, 300 120, 330 90" fill="none" stroke="#1c4587" stroke-width="2" marker-end="url(#ar5)"/>
+  <text x="212" y="130" font-size="11" fill="#1c4587">调度器选中(优先级最高)</text>
+  <path d="M 330 92 C 290 130, 250 155, 204 178" fill="none" stroke="#8496b0" stroke-width="2" marker-end="url(#ar5)"/>
+  <text x="205" y="158" font-size="11" fill="#8496b0">被抢占/时间片到</text>
+  <!-- 运行->阻塞 -->
+  <line x1="392" y1="86" x2="392" y2="296" stroke="#b06000" stroke-width="2" marker-end="url(#ar5)"/>
+  <text x="400" y="200" font-size="11" fill="#b06000">xQueueReceive 等待</text>
+  <text x="400" y="216" font-size="11" fill="#b06000">(例: 等inter_key_queue)</text>
+  <!-- 阻塞->就绪 -->
+  <path d="M 300 340 C 200 330, 130 290, 128 230" fill="none" stroke="#188038" stroke-width="2" marker-end="url(#ar5)"/>
+  <text x="60" y="300" font-size="11" fill="#188038">队列来货/超时闹钟响</text>
+  <text x="60" y="316" font-size="11" fill="#188038">(ISR发指针唤醒)</text>
+  <!-- 运行<->挂起 -->
+  <path d="M 440 70 C 520 100, 570 130, 592 168" fill="none" stroke="#8496b0" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#ar5)"/>
+  <text x="520" y="110" font-size="11" fill="#8496b0">vTaskSuspend</text>
+  <path d="M 600 226 C 560 260, 500 300, 444 320" fill="none" stroke="#8496b0" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#ar5)"/>
+  <text x="500" y="300" font-size="11" fill="#8496b0">vTaskResume</text>
+  <text x="40" y="36" font-size="11" fill="#999">本项目实例：三任务平时都在"阻塞"，按键事件让它们沿绿线回到"就绪"</text>
+</svg>
+<div class="caption">图 5：FreeRTOS 任务状态机图（标注本项目实例）</div>
+</div>
+
+<h2>8.6 多击检测时间窗状态图</h2>
+<div class="figure">
+<svg width="700" height="340" viewBox="0 0 700 340" xmlns="http://www.w3.org/2000/svg" font-family="WenQuanYi Zen Hei">
+  <defs>
+    <marker id="ar6" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+      <path d="M0,0 L7,3 L0,6 Z" fill="#1c4587"/>
+    </marker>
+  </defs>
+  <!-- 电平波形 -->
+  <text x="10" y="30" font-size="12" fill="#8496b0">PA0 电平</text>
+  <path d="M 60 50 L 110 50 L 110 100 L 190 100 L 190 50 L 280 50 L 280 100 L 360 100 L 360 50 L 660 50"
+        fill="none" stroke="#1c4587" stroke-width="2.5"/>
+  <text x="66" y="42" font-size="11" fill="#555">高(未按)</text>
+  <text x="120" y="94" font-size="11" fill="#555">按下80ms</text>
+  <text x="240" y="42" font-size="11" fill="#555">间隔120ms</text>
+  <text x="290" y="94" font-size="11" fill="#555">按下80ms</text>
+  <line x1="110" y1="108" x2="110" y2="130" stroke="#c9d4e2" stroke-width="1"/>
+  <line x1="190" y1="108" x2="190" y2="130" stroke="#c9d4e2" stroke-width="1"/>
+  <line x1="280" y1="108" x2="280" y2="130" stroke="#c9d4e2" stroke-width="1"/>
+  <line x1="360" y1="108" x2="360" y2="130" stroke="#c9d4e2" stroke-width="1"/>
+  <!-- click_count 轨道 -->
+  <text x="10" y="160" font-size="12" fill="#8496b0">click_count</text>
+  <rect x="185" y="140" width="100" height="30" rx="4" fill="#e8f0fe" stroke="#1c4587" stroke-width="1.5"/>
+  <text x="235" y="160" font-size="12" fill="#1c4587" text-anchor="middle">count = 1</text>
+  <rect x="355" y="140" width="100" height="30" rx="4" fill="#e8f0fe" stroke="#1c4587" stroke-width="1.5"/>
+  <text x="405" y="160" font-size="12" fill="#1c4587" text-anchor="middle">count = 2</text>
+  <!-- 时间窗 -->
+  <text x="10" y="212" font-size="12" fill="#8496b0">多击窗口</text>
+  <line x1="190" y1="206" x2="360" y2="206" stroke="#b06000" stroke-width="3" marker-end="url(#ar6)"/>
+  <text x="232" y="196" font-size="11" fill="#b06000">窗口500ms(被再按刷新)</text>
+  <line x1="360" y1="206" x2="580" y2="206" stroke="#b06000" stroke-width="3" marker-end="url(#ar6)"/>
+  <text x="440" y="196" font-size="11" fill="#b06000">窗口500ms(走完)</text>
+  <line x1="360" y1="214" x2="360" y2="246" stroke="#c9d4e2" stroke-width="1"/>
+  <line x1="580" y1="214" x2="580" y2="246" stroke="#c9d4e2" stroke-width="1"/>
+  <!-- 结算 -->
+  <rect x="545" y="250" width="140" height="44" rx="6" fill="#e6f4ea" stroke="#188038" stroke-width="2"/>
+  <text x="615" y="269" font-size="12" fill="#188038" text-anchor="middle">超时结算</text>
+  <text x="615" y="287" font-size="11" fill="#555" text-anchor="middle">count=2 → 双击</text>
+  <!-- 门限说明 -->
+  <text x="60" y="300" font-size="11" fill="#666">判定门限：&lt;10ms = 抖动丢弃；10~500ms = 一次有效点击(count+1)；&gt;500ms = 长按立即上报</text>
+  <text x="60" y="322" font-size="11" fill="#666">窗口规则：每次松手重开 500ms 窗；窗内再按则 count 继续累计；窗口走完按 count 唱票</text>
+</svg>
+<div class="caption">图 6：多击检测时间窗状态图——按下/松开/超时各阶段的计数与判定</div>
+</div>
+
+<!-- ==================== 第 9 章 ==================== -->
+<h1>第 9 章 知识点清单</h1>
+<p>把全文出现过的概念集中复习一遍，每条一句话大白话 + 本项目哪里用到。</p>
+<table>
+  <tr><th>知识点</th><th>一句话大白话</th><th>本项目哪里用到</th></tr>
+  <tr><td>任务（Task）</td><td>有自己办公桌、能独立从头干到尾的"小程序"，由调度器轮流安排上 CPU</td><td>defaultTask / key_Task / led_Task 三个任务分工协作（freertos.c）</td></tr>
+  <tr><td>抢占式调度</td><td>官大的一来，官小的立刻让位</td><td>FreeRTOSConfig.h 中 configUSE_PREEMPTION = 1</td></tr>
+  <tr><td>阻塞与唤醒</td><td>没活干就去休息室睡觉（不占 CPU），货到了被叫醒</td><td>三个任务都阻塞在 xQueueReceive 上；队列来货即被唤醒</td></tr>
+  <tr><td>队列（Queue）</td><td>任务之间传数据的传送带，先进先出</td><td>inter_key_queue、key_queue、led_queue 三条</td></tr>
+  <tr><td>零拷贝与指针</td><td>数据本体不动，只把"取件码"（地址）发给别人</td><td>inter_key_queue 的格子是 sizeof(key_press_event_t *)，ISR 发缓冲区地址</td></tr>
+  <tr><td>缓冲区所有权</td><td>谁捏着指针谁暂时拥有这块内存，用完要还</td><td>key_press_event_1/2 两块 static 缓冲区在 ISR 与任务间接力（6.5 节）</td></tr>
+  <tr><td>ISR 与 FromISR API</td><td>急报员专用版函数：不睡觉、办完递个"建议换人"的条子</td><td>xQueueSendToBackFromISR + portYIELD_FROM_ISR（bsp_key_driver_irq.c）</td></tr>
+  <tr><td>EXTI 外部中断</td><td>引脚电平跳变时硬件主动"喊"CPU</td><td>PA0 按下产生下降沿 EXTI0 中断（gpio.c、stm32f4xx_it.c）</td></tr>
+  <tr><td>NVIC</td><td>中断总开关箱 + 急缓分级台</td><td>HAL_NVIC_SetPriority(EXTI0_IRQn, 5, 0) + HAL_NVIC_EnableIRQ（gpio.c）</td></tr>
+  <tr><td>按键消抖</td><td>触点弹跳是假象，不足 10ms 的"按下-松开"直接扔掉</td><td>key_task_func 里 trigger_tick - frist_trigger_tick &lt; 10 判无效</td></tr>
+  <tr><td>多击检测与时间窗</td><td>松手后等 500ms 再数票：1 次单击、2 次双击、更多多击</td><td>MORE_PRESS_TIME(500) + xQueueReceive 超时机制（bsp_key_driver_irq.c）</td></tr>
+  <tr><td>volatile</td><td>告诉编译器"这变量会被别人偷偷改，每次都得重新读，别自作聪明缓存"。本项目的共享变量（g_blink_times、irq_type）严格说该加 volatile，教学例程省略了，你写正式代码时请加上</td><td>g_blink_times / g_blink_order（任务写、中断读）；irq_type（中断内改）</td></tr>
+  <tr><td>static 变量</td><td>两层含义：①只许本文件用（隐藏）；②寿命同程序、地址永不变（长在）</td><td>key_press_event_1/2 靠 static 获得"终身地址"，才能安全入队（零拷贝根基）</td></tr>
+  <tr><td>回调函数</td><td>先把电话号码留给对方，出事时对方打回来</td><td>HAL_GPIO_EXTI_Callback（按键）、HAL_TIM_PeriodElapsedCallback（定时器）</td></tr>
+</table>
+
+<!-- ==================== 第 10 章 ==================== -->
+<h1>第 10 章 小白 FAQ</h1>
+
+<div class="qa"><strong>Q1：零拷贝会不会两个任务同时改一块内存出错？</strong><br>
+A：有这个风险，所以才有"所有权"约定。本项目的做法是：按下、松开各有专用缓冲区（key_press_event_1/2），ISR 写完发指针后就不再碰，任务取到指针第一时间把内容抄走、相当于立刻归还。再加上"下一次按下必然晚于本次处理完成"的天然时序，实际不会撞车。真正的多缓冲区系统会用缓冲区池 + 引用计数来管理。</div>
+
+<div class="qa"><strong>Q2：为什么队列里不能存局部变量的地址？</strong><br>
+A：局部变量住在函数的栈上，函数一返回，那块栈空间就被下一个函数征用、内容被覆盖。你发出去的地址就成了"已拆房子的门牌号"，接收方按址取到的是垃圾，甚至触发 HardFault。而 static 变量住在 .data 段，地址终身有效，所以本项目中断回调里的两个事件缓冲区特意用 static 修饰。对比一下：值拷贝队列（如 led_queue）就可以放心传局部变量，因为数据已经被复制走了。</div>
+
+<div class="qa"><strong>Q3：双击的时间窗太长/太短会怎样？</strong><br>
+A：窗口（MORE_PRESS_TIME，现在 500ms）太长：两次本来不相干的单击会被误判成双击，而且单击的"出结果"会明显变慢（每次都要等窗口走完才上报）。太短：手速稍慢的双击会被拆成两次单击。500ms 是对大多数人手感比较舒服的折中，你可以按第 11 章实验一来找自己的最佳值。</div>
+
+<div class="qa"><strong>Q4：中断里为什么要用 FromISR 结尾的函数？</strong><br>
+A：普通版 xQueueSendToBack 在队列满时可能让调用者"阻塞睡觉"，而中断里睡觉是灾难（整个系统停摆）。FromISR 版保证绝不阻塞，并通过 xHigherPriorityTaskWoken 参数告诉你"有没有叫醒比你更重要的任务"，配合 portYIELD_FROM_ISR 在中断出口立刻换它上场。另外只有中断优先级数值 ≥ 5 的中断才允许调用它们，所以 EXTI0 设成了 5。</div>
+
+<div class="qa"><strong>Q5：既然中断里能做消抖，为什么还要开个任务？</strong><br>
+A：中断里只做了"盖时间戳 + 发指针"这种微秒级的事。消抖判断、长短按区分、多击数票这些"分析活"耗时且逻辑复杂，放在中断里会拖垮整个系统的实时性（其他中断和任务都得排队等）。"中断收货、任务分析"是 RTOS 的标准分工，行话叫延迟中断处理。</div>
+
+<div class="qa"><strong>Q6：为什么我快速连按 5 下，LED 只闪 3 下？</strong><br>
+A：因为本项目把"3 下及以上"统一归为 KEY_MULTI_PRESSED（多击），对应 LED_BLINK_3_TIMES。枚举里只有单击/双击/多击三档，并没有"五击"。想知道具体按了几下，可以看串口日志里 "key click counted [N] times" 的计数。</div>
+
+<div class="qa"><strong>Q7：LED 为什么不直接在任务里 vTaskDelay 闪烁，非要绕 TIM2？</strong><br>
+A：任务里 for 循环 + vTaskDelay 也能闪（代码里保留了 led_on_off 的 LED_BLINK_3_TIMES 分支作对照），但那样 LED 任务在闪烁期间被"焊死"，无法响应新命令——比如闪 5 次的 1 秒里你又双击了一次，新命令只能干等。拆成"任务记账 + TIM2 走步"后，任务永远毫秒级响应，闪烁节奏由定时器硬件保证。</div>
+
+<div class="qa"><strong>Q8：三个任务优先级一样，队列来货时谁先跑？</strong><br>
+A：同级任务间按"就绪先后 + 时间片轮转"排队。但实际上三个任务阻塞在不同的队列上，谁等的队列来货谁醒，不存在争抢。比如双击判定时，key_queue 来货只唤醒 defaultTask，led_Task 继续睡；defaultTask 转发完，led_queue 来货才轮到 led_Task 醒。</div>
+
+<!-- ==================== 第 11 章 ==================== -->
+<h1>第 11 章 动手实验</h1>
+<p>以下实验从"改一个数"到"故意犯错"循序渐进，强烈建议每个都亲手做一遍，观察串口输出。</p>
+
+<h2>实验一：调整双击手速（改时间窗）</h2>
+<ul>
+  <li><strong>改哪里</strong>：<span class="filename">BSP/key_irq/driver/inc/bsp_key_driver_irq.h</span> 中的 <code>#define MORE_PRESS_TIME (500)</code>。</li>
+  <li><strong>怎么做</strong>：先改成 <code>(200)</code> 编译下载，用平时的手速双击——会发现经常被拆成两次单击（LED 闪 1 下，且闪两次）；再改成 <code>(1000)</code>，稍慢地点两下也会被算成双击，而且单击要等 1 秒才有反应。</li>
+  <li><strong>预期现象</strong>：串口里 "key_result send [N] click(s)" 的 N 随手速和窗宽变化。</li>
+  <li><strong>学到什么</strong>：时间窗的本质就是 xQueueReceive 的超时时间；参数设计要匹配"人"的速度。</li>
+</ul>
+
+<h2>实验二：给"三击"单独开一档（改击数映射）</h2>
+<ul>
+  <li><strong>改哪里</strong>：<span class="filename">BSP/key_irq/driver/src/bsp_key_driver_irq.c</span> key_task_func 的 else 结算分支。</li>
+  <li><strong>怎么做</strong>：现在 <code>else</code> 分支里 3 击及以上都发 KEY_MULTI_PRESSED。增加一个分支：<code>else if ( 3 == click_count )</code> 时也发 KEY_MULTI_PRESSED，而 4 击及以上改成发 KEY_LONG_PRESSED（借用现有枚举），观察 LED：三击闪 3 下、四击闪 5 下。</li>
+  <li><strong>预期现象</strong>：不同击数触发不同 LED 效果；串口日志能看到 click_count 的确切值。</li>
+  <li><strong>学到什么</strong>：多击状态机的结算逻辑完全由 click_count 决定，扩展档位只是加分支。</li>
+</ul>
+
+<h2>实验三：故意发一个局部变量的地址（体验零拷贝大坑）</h2>
+<ul>
+  <li><strong>改哪里</strong>：<span class="filename">BSP/key_irq/driver/src/bsp_key_driver_irq.c</span> 的 HAL_GPIO_EXTI_Callback。</li>
+  <li><strong>怎么做</strong>：在回调里把 <code>static</code> 去掉——把 <code>static key_press_event_t key_press_event_1 = {...}</code> 改成不带 static 的普通局部变量（声明时给初始值），重新编译下载，按几次按键。</li>
+  <li><strong>预期现象</strong>：任务收到的 trigger_tick 变成乱码（串口打印出莫名其妙的大数），判定行为混乱，严重时直接进 HardFault_Handler 死循环（程序卡死，调试器暂停能看到停在 stm32f4xx_it.c 的 HardFault 里）。</li>
+  <li><strong>学到什么</strong>：函数返回后局部变量的内存被复用，指针成了"野指针"。这就是"队列发指针必须指向终身有效的内存"这条铁律的反面教材。<strong>做完实验记得改回 static！</strong></li>
+</ul>
+
+<h2>实验四：把消抖门限改没（观察抖动）</h2>
+<ul>
+  <li><strong>改哪里</strong>：<span class="filename">BSP/key_irq/driver/src/bsp_key_driver_irq.c</span> 中 <code>if ( key_press_event.trigger_tick - frist_trigger_tick &lt; 10)</code> 的 <code>10</code> 改成 <code>0</code>（即不过滤）。</li>
+  <li><strong>怎么做</strong>：编译下载后快速单击，观察串口。</li>
+  <li><strong>预期现象</strong>：劣质按键会在按下/松开瞬间产生额外边沿，一次单击可能被数成 2~3 次点击，LED 闪的次数变多；"equal tick error" 和 "Invalid key fetched" 日志的变化也很直观。</li>
+  <li><strong>学到什么</strong>：机械抖动是真实存在的物理现象，10ms 时间戳过滤是最省 CPU 的软件消抖法之一。</li>
+</ul>
+
+<h2>实验五：给 LED 也换成零拷贝队列（综合挑战）</h2>
+<ul>
+  <li><strong>改哪里</strong>：<span class="filename">BSP/led_irq/driver/src/bsp_led_driver_irq.c</span> 和 freertos.c。</li>
+  <li><strong>怎么做</strong>：仿照按键的做法——① 定义 3 个 static 的 led_operation_t 缓冲区（1 次/2 次/3 次各一个，值在定义时写死）；② 把 led_queue 改成 <code>xQueueCreate(10, sizeof(led_operation_t *))</code>；③ freertos.c 里发送对应缓冲区的地址；④ led_task_func 里收到指针后解引用再调 led_on_off_timer_irq。</li>
+  <li><strong>预期现象</strong>：功能完全不变，但队列从"运值"变成了"运地址"。</li>
+  <li><strong>学到什么</strong>：零拷贝是一种通用模式，掌握"static 缓冲区 + 指针队列 + 接收方立即取用"三件套，就能套用到任何数据上。</li>
+</ul>
+
+<hr>
+<p style="text-align:center;color:#999;font-size:9.5pt;">—— 全文完 · FreeRTOS 例程详解 01-07 Key_Zero_Copy_MorePress ——</p>
+
+</body>
+</html>
