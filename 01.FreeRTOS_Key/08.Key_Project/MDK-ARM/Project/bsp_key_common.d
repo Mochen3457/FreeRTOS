@@ -1,0 +1,16 @@
+project\bsp_key_common.o: ..\BSP\key\bsp_key_common.c
+project\bsp_key_common.o: ..\BSP\key\bsp_key.h
+project\bsp_key_common.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
+project\bsp_key_common.o: ..\BSP\key\bsp_key_cfg.h
+project\bsp_key_common.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/FreeRTOS.h
+project\bsp_key_common.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stddef.h
+project\bsp_key_common.o: ../Core/Inc/FreeRTOSConfig.h
+project\bsp_key_common.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/projdefs.h
+project\bsp_key_common.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/portable.h
+project\bsp_key_common.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/deprecated_definitions.h
+project\bsp_key_common.o: ../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F/portmacro.h
+project\bsp_key_common.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/mpu_wrappers.h
+project\bsp_key_common.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/queue.h
+project\bsp_key_common.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/task.h
+project\bsp_key_common.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/list.h
+project\bsp_key_common.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/timers.h
