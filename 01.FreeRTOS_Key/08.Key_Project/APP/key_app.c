@@ -31,6 +31,7 @@
 
 #include <stdio.h>
 
+#include "FreeRTOS.h"
 #include "bsp_key.h"
 #include "bsp_led.h"
 

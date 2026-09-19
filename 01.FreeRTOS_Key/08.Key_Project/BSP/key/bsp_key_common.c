@@ -59,23 +59,20 @@ static void bsp_key_post_event(key_event_t evt)
  */
 static void click_window_cb(TimerHandle_t xTimer)
 {
-    key_event_t evt;
+	uint32_t count;
+	taskENTER_CRITICAL();
+	count = s_click_count;
+	s_click_count = 0;
+	taskEXIT_CRITICAL();
 
-    if      (1 == s_click_count)
-    {
-        evt = KEY_EVT_CLICK;
-    }
-    else if (2 == s_click_count)
-    {
-        evt = KEY_EVT_DOUBLE_CLICK;
-    }
-    else
-    {
-        evt = KEY_EVT_MULTI_CLICK;
-    }
-
-    s_click_count = 0;
-    bsp_key_post_event(evt);
+	switch (count)
+	{
+	case 1:  bsp_key_post_event(KEY_EVT_CLICK);        break;
+	case 2:  bsp_key_post_event(KEY_EVT_DOUBLE_CLICK); break;
+	default: if (count >= 3)
+							 bsp_key_post_event(KEY_EVT_MULTI_CLICK);
+					 break;
+	}
 }
 
 /**
@@ -104,12 +101,16 @@ void bsp_key_feed_raw(const key_raw_evt_t *raw)
         {
             /* a long press consumes the whole click sequence */
             /* 一次长按会消费掉整个连击序列 */
-            s_click_count = 0;
+						taskENTER_CRITICAL();
+						s_click_count = 0;
+						taskEXIT_CRITICAL();
             bsp_key_post_event(KEY_EVT_LONG_PRESS);
         }
         else
         {
-            s_click_count++;
+						taskENTER_CRITICAL();
+						s_click_count++;
+						taskEXIT_CRITICAL();
             /* window restarts from this release */
             /* 多击窗口从本次释放重新计时 */
             xTimerStart(s_click_window_timer, portMAX_DELAY);

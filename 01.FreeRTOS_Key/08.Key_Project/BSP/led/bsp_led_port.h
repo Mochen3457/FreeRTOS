@@ -17,8 +17,6 @@
 extern "C" {
 #endif
 
-#include <stdint.h>
-
 void bsp_led_port_on(void);
 void bsp_led_port_off(void);
 void bsp_led_port_toggle(void);

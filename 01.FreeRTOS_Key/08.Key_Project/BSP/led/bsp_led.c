@@ -226,21 +226,25 @@ static void led_task_func(void *argument)
  */
 void led_callback_in_timer(void)
 {
-    if (g_blink_times > 0)
-    {
-        if (g_blink_order % 2 == 0)
-        {
-            led_on_off(LED_OFF);
-        }
-        else
-        {
-            led_on_off(LED_ON);
-            g_blink_times--;
-        }
-        g_blink_order++;
-    }
-    else
-    {
-        g_blink_order = 0;
-    }
+	/* 保存中断屏蔽前的状态，退出时恢复 */
+	UBaseType_t uxSavedInterruptStatus = taskENTER_CRITICAL_FROM_ISR();
+	if (g_blink_times > 0)
+	{
+			if (g_blink_order % 2 == 0)
+			{
+					led_on_off(LED_OFF);
+			}
+			else
+			{
+					led_on_off(LED_ON);
+					g_blink_times--;
+			}
+			g_blink_order++;
+	}
+	else
+	{
+			g_blink_order = 0;
+	}
+	
+	taskEXIT_CRITICAL_FROM_ISR(uxSavedInterruptStatus);
 }

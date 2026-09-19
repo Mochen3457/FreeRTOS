@@ -1,6 +1,5 @@
 project\bsp_led_port.o: ..\BSP\led\bsp_led_port.c
 project\bsp_led_port.o: ..\BSP\led\bsp_led_port.h
-project\bsp_led_port.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
 project\bsp_led_port.o: ../Core/Inc/main.h
 project\bsp_led_port.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal.h
 project\bsp_led_port.o: ../Core/Inc/stm32f4xx_hal_conf.h
@@ -9,6 +8,7 @@ project\bsp_led_port.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_def.h
 project\bsp_led_port.o: ../Drivers/CMSIS/Device/ST/STM32F4xx/Include/stm32f4xx.h
 project\bsp_led_port.o: ../Drivers/CMSIS/Device/ST/STM32F4xx/Include/stm32f411xe.h
 project\bsp_led_port.o: ../Drivers/CMSIS/Include/core_cm4.h
+project\bsp_led_port.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
 project\bsp_led_port.o: ../Drivers/CMSIS/Include/cmsis_version.h
 project\bsp_led_port.o: ../Drivers/CMSIS/Include/cmsis_compiler.h
 project\bsp_led_port.o: ../Drivers/CMSIS/Include/cmsis_armcc.h
