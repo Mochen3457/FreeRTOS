@@ -72,7 +72,7 @@ void key_app_task(void *argument)
        加按键 = 加一行订阅;加灯 = 加一个分支。 */
     s_app_queue = xQueueCreate(10, sizeof(key_event_msg_t));
     bsp_key_subscribe(g_key1, s_app_queue);
-    /* bsp_key_subscribe(g_key2, s_app_queue); */
+    bsp_key_subscribe(g_key2, s_app_queue);
 
     for (;;)
     {
@@ -100,15 +100,15 @@ void key_app_task(void *argument)
             continue;
         }
 
-        /* 2. key_id -> which led (this board has one led for now) */
-        /* 2. key_id -> 哪盏灯(当前板子只有一盏灯) */
-        led_handle_t led = h_led1;
-        /* switch (msg.key_id)
-           {
-           case 0:  led = h_led1; break;
-           case 1:  led = h_led2; break;
-           default: continue;
-           } */
+        /* 2. key_id -> which led (both keys drive LED1 for now) */
+        /* 2. key_id -> 哪盏灯(当前两个按键都驱动 LED1) */
+        led_handle_t led;
+        switch (msg.key_id)
+        {
+        case 0:  led = h_led1; break;
+        case 1:  led = h_led2; break; 
+        default: continue;
+        }
 
         led_send(led, op);
     }

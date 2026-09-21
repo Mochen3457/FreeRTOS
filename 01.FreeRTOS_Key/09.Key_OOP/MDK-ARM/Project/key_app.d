@@ -47,4 +47,4 @@ project\key_app.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim.h
 project\key_app.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim_ex.h
 project\key_app.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_uart.h
 project\key_app.o: ../BSP/led/bsp_led.h
-project\key_app.o: ..\BSP\board_config.h
+project\key_app.o: ../BSP/board_config.h

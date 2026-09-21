@@ -39,7 +39,9 @@ void board_config_hang(void);
 /* Global instance handles, referenced by freertos.c and the APP layer.
    全局实例句柄,供 freertos.c 与 APP 层引用。 */
 extern bsp_key_t    *g_key1;
+extern bsp_key_t    *g_key2;
 extern led_handle_t h_led1;
+extern led_handle_t h_led2;
 
 /**
  * @brief Create every on-board peripheral instance; called once from

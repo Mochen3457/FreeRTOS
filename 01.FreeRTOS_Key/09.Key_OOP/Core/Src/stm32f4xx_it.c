@@ -168,10 +168,28 @@ void EXTI0_IRQHandler(void)
   /* USER CODE BEGIN EXTI0_IRQn 0 */
 
   /* USER CODE END EXTI0_IRQn 0 */
-  HAL_GPIO_EXTI_IRQHandler(Key_Pin);
+  HAL_GPIO_EXTI_IRQHandler(Key1_Pin);
   /* USER CODE BEGIN EXTI0_IRQn 1 */
 
   /* USER CODE END EXTI0_IRQn 1 */
+}
+
+/* Key2(PA1)的 EXTI1 处理函数,与 CubeMX 生成格式一致;
+   在 CubeMX 的 GPIO→NVIC 页勾选 "EXTI line1 interrupt" 后重新生成,
+   输出与本函数相同;若一直不勾选,重新生成会冲掉本函数
+   (启动文件弱符号兜底,不影响链接) */
+/**
+  * @brief This function handles EXTI line1 interrupt.
+  */
+void EXTI1_IRQHandler(void)
+{
+  /* USER CODE BEGIN EXTI1_IRQn 0 */
+
+  /* USER CODE END EXTI1_IRQn 0 */
+  HAL_GPIO_EXTI_IRQHandler(Key2_Pin);
+  /* USER CODE BEGIN EXTI1_IRQn 1 */
+
+  /* USER CODE END EXTI1_IRQn 1 */
 }
 
 /**

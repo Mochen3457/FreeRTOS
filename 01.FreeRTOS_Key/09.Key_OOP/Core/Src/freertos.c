@@ -50,7 +50,6 @@
 
 /* USER CODE END Variables */
 /* Definitions for defaultTask */
-/* defaultTask 的定义 */
 osThreadId_t defaultTaskHandle;
 const osThreadAttr_t defaultTask_attributes = {
   .name = "defaultTask",
@@ -69,7 +68,6 @@ void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
 
 /**
   * @brief  FreeRTOS initialization
-  *         FreeRTOS 初始化
   * @param  None
   * @retval None
   */
@@ -99,9 +97,7 @@ void MX_FREERTOS_Init(void) {
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
-  /* 创建线程 */
   /* creation of defaultTask */
-  /* 创建 defaultTask */
   defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */

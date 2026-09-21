@@ -33,7 +33,7 @@ project\bsp_led.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim.h
 project\bsp_led.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim_ex.h
 project\bsp_led.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_uart.h
 project\bsp_led.o: ..\BSP\led\bsp_led_port.h
-project\bsp_led.o: ..\BSP\board_config.h
+project\bsp_led.o: ../BSP/board_config.h
 project\bsp_led.o: ../BSP/key/bsp_key.h
 project\bsp_led.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/FreeRTOS.h
 project\bsp_led.o: ../Core/Inc/FreeRTOSConfig.h

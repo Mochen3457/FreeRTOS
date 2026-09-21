@@ -46,5 +46,5 @@ project\bsp_key_poll.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/task.
 project\bsp_key_poll.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/list.h
 project\bsp_key_poll.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/timers.h
 project\bsp_key_poll.o: ..\BSP\key\bsp_key_port.h
-project\bsp_key_poll.o: ..\BSP\board_config.h
+project\bsp_key_poll.o: ../BSP/board_config.h
 project\bsp_key_poll.o: ../BSP/led/bsp_led.h

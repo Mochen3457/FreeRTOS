@@ -42,7 +42,7 @@ project\freertos.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim_ex.h
 project\freertos.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_uart.h
 project\freertos.o: ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os.h
 project\freertos.o: ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os2.h
-project\freertos.o: ..\BSP\board_config.h
+project\freertos.o: ../BSP/board_config.h
 project\freertos.o: ../BSP/key/bsp_key.h
 project\freertos.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/queue.h
 project\freertos.o: ../BSP/led/bsp_led.h

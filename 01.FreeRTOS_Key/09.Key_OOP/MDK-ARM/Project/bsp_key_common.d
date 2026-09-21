@@ -43,7 +43,7 @@ project\bsp_key_common.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/que
 project\bsp_key_common.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/task.h
 project\bsp_key_common.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/list.h
 project\bsp_key_common.o: ..\BSP\key\bsp_key_cfg.h
-project\bsp_key_common.o: ..\BSP\board_config.h
+project\bsp_key_common.o: ../BSP/board_config.h
 project\bsp_key_common.o: ../BSP/led/bsp_led.h
 project\bsp_key_common.o: ..\BSP\key\bsp_key_internal.h
 project\bsp_key_common.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/timers.h
