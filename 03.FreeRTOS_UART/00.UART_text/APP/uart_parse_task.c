@@ -22,6 +22,7 @@ void Task_uart_rec_func(void *argument)
 	for(;;)
 	{
 		xQueueReceive(queue_irq_rec_A,&receive_data,0xffff);
+		
 		log_i("receive_data = [%x]",receive_data);
 		osDelay(1);
 	}
