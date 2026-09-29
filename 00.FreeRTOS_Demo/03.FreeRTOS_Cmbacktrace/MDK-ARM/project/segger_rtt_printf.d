@@ -1,0 +1,6 @@
+project\segger_rtt_printf.o: ..\Middlewares\RTT\RTT\SEGGER_RTT_printf.c
+project\segger_rtt_printf.o: ..\Middlewares\RTT\RTT\SEGGER_RTT.h
+project\segger_rtt_printf.o: ../Middlewares/RTT/Config/SEGGER_RTT_Conf.h
+project\segger_rtt_printf.o: D:\Keil_v5\ARM\ARMCC\Bin\..\include\stdlib.h
+project\segger_rtt_printf.o: D:\Keil_v5\ARM\ARMCC\Bin\..\include\stdarg.h
+project\segger_rtt_printf.o: D:\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h

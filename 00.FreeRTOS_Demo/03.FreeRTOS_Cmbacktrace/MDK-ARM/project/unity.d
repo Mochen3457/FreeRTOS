@@ -1,0 +1,13 @@
+project\unity.o: ..\Middlewares\unity\unity.c
+project\unity.o: ..\Middlewares\unity\unity.h
+project\unity.o: ..\Middlewares\unity\unity_internals.h
+project\unity.o: ..\Middlewares\unity\unity_config.h
+project\unity.o: ../Middlewares/RTT/RTT/SEGGER_RTT.h
+project\unity.o: ../Middlewares/RTT/Config/SEGGER_RTT_Conf.h
+project\unity.o: D:\Keil5\ARM\ARM_Compiler_5.06u7\Bin\..\include\stdlib.h
+project\unity.o: D:\Keil5\ARM\ARM_Compiler_5.06u7\Bin\..\include\stdarg.h
+project\unity.o: D:\Keil5\ARM\ARM_Compiler_5.06u7\Bin\..\include\stdint.h
+project\unity.o: D:\Keil5\ARM\ARM_Compiler_5.06u7\Bin\..\include\setjmp.h
+project\unity.o: D:\Keil5\ARM\ARM_Compiler_5.06u7\Bin\..\include\math.h
+project\unity.o: D:\Keil5\ARM\ARM_Compiler_5.06u7\Bin\..\include\stddef.h
+project\unity.o: D:\Keil5\ARM\ARM_Compiler_5.06u7\Bin\..\include\limits.h

@@ -1,0 +1,13 @@
+project\buffer.o: ..\Tasks\buffer.c
+project\buffer.o: ..\Tasks\buffer.h
+project\buffer.o: D:\Keil5\ARM\ARM_Compiler_5.06u7\Bin\..\include\stdint.h
+project\buffer.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/FreeRTOS.h
+project\buffer.o: D:\Keil5\ARM\ARM_Compiler_5.06u7\Bin\..\include\stddef.h
+project\buffer.o: ../Core/Inc/FreeRTOSConfig.h
+project\buffer.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/projdefs.h
+project\buffer.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/portable.h
+project\buffer.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/deprecated_definitions.h
+project\buffer.o: ../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F/portmacro.h
+project\buffer.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/mpu_wrappers.h
+project\buffer.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/task.h
+project\buffer.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/list.h
