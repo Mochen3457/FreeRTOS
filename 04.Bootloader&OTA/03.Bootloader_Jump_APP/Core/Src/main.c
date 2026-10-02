@@ -14,6 +14,7 @@
 #include "Boot_Manager.h"
 #include "USART.h"
 #include "Flash.h"
+#include "Ymodem.h"
 // 全局定义 STM32F411xE 或者 STM32F401xx
 // 当前定义 STM32F411xE
 
@@ -45,6 +46,7 @@ RCC_ClocksTypeDef RCC_Clocks;
   * @param  None
   * @retval None
   */
+uint8_t au8_test[1024]; 
 int main(void)
 {
 	/* Enable Clock Security System(CSS): this will generate an NMI exception
@@ -61,41 +63,69 @@ int main(void)
   SystemCoreClockUpdate();
   RCC_GetClocksFreq(&RCC_Clocks);
   SysTick_Config(RCC_Clocks.HCLK_Frequency / 1000);
-  
-	
   /* Add your application code here */
   /* Insert 50 ms delay */
-  Delay(50);
+  //Delay(50);
 	Key_IO_Init();
 	Led_IO_Init();
-  TIM_Config();
+  //TIM_Config();
 	USART1_Init();
-	
-	EreaseAppSector(FLASH_Sector_3);
-	Flash_Write(0x800C000,0x55);
-	
 	app_elog_init();
-	
-	log_a("Hello LiXin");
-	
-  Delay(10);
-  //JumpToApp();
+  log_a("This is Bootloader!");
+	//Ymodem_Receive(au8_test);
+	//JumpToApp();
+  if(Key_Scan())
+  {
+    //按下
+    /*1.下载到备份区*/
+    Ymodem_Receive(au8_test);
+    /*2.备份区数据拷贝到A区中*/
+    if(0 == BackToApp())
+    {
+      JumpToApp();
+    }
+    else
+    {
+      //
+    }
+  }
+  else
+  {
+    JumpToApp();
+  }
   /* Infinite loop */
   while (1)
   {
-		//如果是按下，则Led翻转
-		if(Key_Scan())
-		{
-			//log_a("LED ON");
-			USART_SendChar(USART1,'A');
-			LED_ON;
-		}
-		else
-		{
-			USART_SendChar(USART1,'B');
-			//log_a("LED OFF");
-			LED_OFF;
-		}
+    log_e("No Valid App,Please press key and download new App!");
+    if(Key_Scan())
+    {
+      //按下
+      /*1.下载到备份区*/
+      Ymodem_Receive(au8_test);
+      /*2.备份区数据拷贝到A区中*/
+      if(0 == BackToApp())
+      {
+        JumpToApp();
+      }
+      else
+      {
+        //
+      }
+    }
+    Delay(50);
+		// //如果是按下，则Led翻转
+		// if(Key_Scan())
+		// {
+		// 	//log_a("LED ON");
+		// 	USART_SendChar(USART1,'A');
+		// 	LED_ON;
+		// }
+		// else
+		// {
+		// 	USART_SendChar(USART1,'B');
+		// 	//log_a("LED OFF");
+		// 	LED_OFF;
+		// }
 	}
 }
 
