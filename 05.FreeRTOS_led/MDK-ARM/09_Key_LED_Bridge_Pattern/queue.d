@@ -1,0 +1,15 @@
+.\Project\queue.o: ../Middlewares/Third_Party/FreeRTOS/Source/queue.c
+.\Project\queue.o: C:\Keil_v5\ARM\ARMCC\Bin\..\include\stdlib.h
+.\Project\queue.o: C:\Keil_v5\ARM\ARMCC\Bin\..\include\string.h
+.\Project\queue.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/FreeRTOS.h
+.\Project\queue.o: C:\Keil_v5\ARM\ARMCC\Bin\..\include\stddef.h
+.\Project\queue.o: C:\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
+.\Project\queue.o: ../Core/Inc/FreeRTOSConfig.h
+.\Project\queue.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/projdefs.h
+.\Project\queue.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/portable.h
+.\Project\queue.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/deprecated_definitions.h
+.\Project\queue.o: ../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F/portmacro.h
+.\Project\queue.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/mpu_wrappers.h
+.\Project\queue.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/task.h
+.\Project\queue.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/list.h
+.\Project\queue.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/queue.h
