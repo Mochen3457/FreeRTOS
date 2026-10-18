@@ -24,7 +24,9 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "elog.h"
+#include "SEGGER_RTT.h"
+#include <stdio.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -91,7 +93,19 @@ int main(void)
   MX_GPIO_Init();
   MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
-
+	SEGGER_RTT_Init(); // 显式初始化控制块，供 RTT Viewer 搜索。
+	SEGGER_RTT_WriteString(0, "RTT init OK\r\n"); // 直接写 RTT，用于核对输出通道。
+	elog_init();
+	/* set EasyLogger log format */
+	elog_set_fmt(ELOG_LVL_ASSERT, ELOG_FMT_ALL);
+	elog_set_fmt(ELOG_LVL_ERROR, ELOG_FMT_LVL | ELOG_FMT_TAG | ELOG_FMT_TIME);
+	elog_set_fmt(ELOG_LVL_WARN, ELOG_FMT_LVL | ELOG_FMT_TAG | ELOG_FMT_TIME);
+	elog_set_fmt(ELOG_LVL_INFO, ELOG_FMT_LVL | ELOG_FMT_TAG | ELOG_FMT_TIME);
+	elog_set_fmt(ELOG_LVL_DEBUG, ELOG_FMT_ALL & ~(ELOG_FMT_FUNC | ELOG_FMT_T_INFO | ELOG_FMT_P_INFO));
+	elog_set_fmt(ELOG_LVL_VERBOSE, ELOG_FMT_ALL & ~(ELOG_FMT_FUNC | ELOG_FMT_T_INFO | ELOG_FMT_P_INFO));
+	/* start EasyLogger */
+	elog_start();
+  printf("elog inited\r\n"); // printf 已重定向到 RTT 通道 0。
   /* USER CODE END 2 */
 
   /* Init scheduler */

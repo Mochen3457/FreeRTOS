@@ -1,5 +1,5 @@
-project\iic_hal.o: ../Core/IIC/iic_hal.c
-project\iic_hal.o: ../Core/IIC/iic_hal.h
+project\iic_hal.o: ..\Core\IIC\iic_hal.c
+project\iic_hal.o: ..\Core\IIC\iic_hal.h
 project\iic_hal.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdbool.h
 project\iic_hal.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
 project\iic_hal.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal.h

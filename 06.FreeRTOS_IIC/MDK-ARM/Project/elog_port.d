@@ -1,0 +1,10 @@
+project\elog_port.o: ..\Easylogger\port\elog_port.c
+project\elog_port.o: ..\easylogger\inc\elog.h
+project\elog_port.o: ..\easylogger\inc\elog_cfg.h
+project\elog_port.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
+project\elog_port.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stddef.h
+project\elog_port.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdbool.h
+project\elog_port.o: ..\RTT\SEGGER_RTT.h
+project\elog_port.o: ..\RTT\SEGGER_RTT_Conf.h
+project\elog_port.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdlib.h
+project\elog_port.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdarg.h

@@ -21,7 +21,69 @@
 #include "usart.h"
 
 /* USER CODE BEGIN 0 */
+#include <stdio.h>
+#include "SEGGER_RTT.h"
 
+#if defined(__CC_ARM) && !defined(__MICROLIB)
+#pragma import(__use_no_semihosting) // 禁止链接依赖调试器响应的半主机 I/O。
+
+struct __FILE {
+    int handle;
+};
+FILE __stdout; // 自行提供标准输出对象，避免 C 库启动时打开半主机终端。
+
+/**
+  * @brief 提供 printf 所需的标准输出错误状态
+  * @param stream 标准输出流
+  * @retval 0，RTT 缓冲区满时按调试日志策略丢弃字符
+  */
+int ferror(FILE *stream)
+{
+    (void)stream;
+    return 0;
+}
+
+/**
+  * @brief 提供 C 库退出入口，避免使用半主机退出服务
+  * @param status 退出状态
+  * @retval None
+  */
+void _sys_exit(int status)
+{
+    (void)status;
+    for (;;) {
+        // 嵌入式程序不应退出到操作系统。
+    }
+}
+
+/**
+  * @brief 将 C 库底层诊断字符输出到 RTT
+  * @param ch 待输出的字符
+  * @retval None
+  */
+void _ttywrch(int ch)
+{
+    (void)SEGGER_RTT_PutCharSkip(0, (char)ch);
+}
+#endif
+
+#ifdef __GNUC__
+	 #define PUTCHAR_PROTOTYPE int _io_putchar(int ch)
+#else
+	 #define PUTCHAR_PROTOTYPE int fputc(int ch, FILE *f)
+#endif /* __GNUC__*/
+
+/**
+  * @brief 将 printf 的字符输出重定向到 RTT 通道 0
+  * @param ch 待输出的字符
+  * @retval 已处理的字符
+  */
+PUTCHAR_PROTOTYPE
+{
+	 (void)SEGGER_RTT_PutCharSkip(0, (char)ch); // 缓冲区满时丢弃字符，不等待 UART 或电脑读取。
+	 return ch;
+}
+		 
 /* USER CODE END 0 */
 
 UART_HandleTypeDef huart1;

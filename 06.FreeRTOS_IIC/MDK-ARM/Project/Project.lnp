@@ -3,7 +3,6 @@
 "project\main.o"
 "project\gpio.o"
 "project\freertos.o"
-"project\iic_hal.o"
 "project\usart.o"
 "project\stm32f4xx_it.o"
 "project\stm32f4xx_hal_msp.o"
@@ -35,6 +34,14 @@
 "project\cmsis_os2.o"
 "project\heap_4.o"
 "project\port.o"
+"project\segger_rtt.o"
+"project\segger_rtt_printf.o"
+"project\elog_port.o"
+"project\elog.o"
+"project\elog_async.o"
+"project\elog_buf.o"
+"project\elog_utils.o"
+"project\iic_hal.o"
 --strict --scatter "Project\Project.sct"
 --summary_stderr --info summarysizes --map --load_addr_map_info --xref --callgraph --symbols
 --info sizes --info totals --info unused --info veneers

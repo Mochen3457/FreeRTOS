@@ -26,9 +26,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "iic_hal.h"
-#include "usart.h"
 #include <stdio.h>
-#include <string.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -68,7 +66,6 @@ const osThreadAttr_t defaultTask_attributes = {
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
-static void phase0_log(const char *message);
 static bool iic_init_myown(void);
 static bool phase0_probe_address(uint8_t address);
 static bool phase0_read_status(uint8_t *status);
@@ -142,27 +139,22 @@ void StartDefaultTask(void *argument)
     if (!bus_ready) {
       bus_ready = iic_init_myown(); // 初始化 GPIO，并确认两条线被上拉到高电平。
       if (!bus_ready) {
-        phase0_log("AHT21: SDA/SCL not high; check power and pull-ups\r\n");
+        printf("AHT21: SDA/SCL not high; check power and pull-ups\r\n");
         osDelay(pdMS_TO_TICKS(2000U));
         continue;
       }
     }
 
     if (!phase0_read_status(&status)) { // 发送 0x71，先确认器件能应答。
-      char line[96];
       bool write_ack = phase0_probe_address(AHT21_ADDR_WRITE); // 额外探测写地址，区分整机不应答与只读不应答。
-      (void)snprintf(line, sizeof(line),
-                     "AHT21: 0x71 NACK, 0x70 %s, idle SDA=%u SCL=%u\r\n",
+      printf("AHT21: 0x71 NACK, 0x70 %s, idle SDA=%u SCL=%u\r\n",
                      write_ack ? "ACK" : "NACK",
                      (unsigned int)HAL_GPIO_ReadPin(iic_bus_instance.IIC_SDA_PORT,
                                                     iic_bus_instance.IIC_SDA_PIN),
                      (unsigned int)HAL_GPIO_ReadPin(iic_bus_instance.IIC_SCL_PORT,
                                                     iic_bus_instance.IIC_SCL_PIN));
-      phase0_log(line);
     } else if ((status & AHT21_STATUS_CALIBRATED) != AHT21_STATUS_CALIBRATED) { // 校准状态异常时打印原始状态。
-      char line[64];
-      (void)snprintf(line, sizeof(line), "AHT21: status 0x%02X, calibration not ready\r\n", status);
-      phase0_log(line);
+      printf("AHT21: status 0x%02X, calibration not ready\r\n", status);
     } else {
       osDelay(pdMS_TO_TICKS(10U)); // 校准状态检查后再等待 10 ms。
       phase0_measure_and_log();
@@ -175,17 +167,6 @@ void StartDefaultTask(void *argument)
 
 /* Private application code --------------------------------------------------*/
 /* USER CODE BEGIN Application */
-/**
-  * @brief 通过 USART1 打印阶段 0 调试信息
-  * @param message 以字符串结束符结尾的消息
-  * @retval None
-  */
-static void phase0_log(const char *message)
-{
-  (void)HAL_UART_Transmit(&huart1, (uint8_t *)message,
-                          (uint16_t)strlen(message), 100U);
-}
-
 /**
   * @brief 初始化第一条软件 IIC 总线，并检查空闲电平
   * @param None
@@ -297,31 +278,30 @@ static void phase0_measure_and_log(void)
   uint32_t humidity_x100;
   int32_t temperature_x100;
   uint32_t abs_temperature;
-  char line[128];
 
   if (!phase0_trigger_measurement()) {
-    phase0_log("AHT21: measurement command NACK\r\n");
+    printf("AHT21: measurement command NACK\r\n");
     return;
   }
 
   osDelay(pdMS_TO_TICKS(85U)); // 测量时间至少 80 ms，先等待 85 ms。
   for (uint32_t poll = 0U; poll < 10U; ++poll) {
     if (!phase0_read_status(&status)) {
-      phase0_log("AHT21: status read NACK\r\n");
+      printf("AHT21: status read NACK\r\n");
       return;
     }
     if ((status & AHT21_STATUS_BUSY) == 0U) { // bit7 清零表示测量结束。
       break;
     }
     if (poll == 9U) {
-      phase0_log("AHT21: measurement timeout\r\n");
+      printf("AHT21: measurement timeout\r\n");
       return;
     }
     osDelay(pdMS_TO_TICKS(5U)); // 仍忙时再等待 5 ms，最多轮询 10 次。
   }
 
   if (!phase0_read_frame(frame) || (frame[0] & AHT21_STATUS_BUSY) != 0U) {
-    phase0_log("AHT21: frame read failed or sensor busy\r\n");
+    printf("AHT21: frame read failed or sensor busy\r\n");
     return;
   }
 
@@ -334,15 +314,13 @@ static void phase0_measure_and_log(void)
   abs_temperature = temperature_x100 < 0 ? (uint32_t)(-temperature_x100) :
                                                 (uint32_t)temperature_x100;
 
-  (void)snprintf(line, sizeof(line),
-                 "AHT21: raw %02X %02X %02X %02X %02X %02X, T=%s%lu.%02lu C, RH=%lu.%02lu %%\r\n",
+  printf("AHT21: raw %02X %02X %02X %02X %02X %02X, T=%s%lu.%02lu C, RH=%lu.%02lu %%\r\n",
                  frame[0], frame[1], frame[2], frame[3], frame[4], frame[5],
                  temperature_x100 < 0 ? "-" : "",
                  (unsigned long)(abs_temperature / 100U),
                  (unsigned long)(abs_temperature % 100U),
                  (unsigned long)(humidity_x100 / 100U),
                  (unsigned long)(humidity_x100 % 100U));
-  phase0_log(line);
 }
 
 /* USER CODE END Application */

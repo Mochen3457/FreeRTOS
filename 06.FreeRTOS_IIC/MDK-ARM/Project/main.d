@@ -44,3 +44,11 @@ project\main.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/list.h
 project\main.o: ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os2.h
 project\main.o: ../Core/Inc/usart.h
 project\main.o: ../Core/Inc/gpio.h
+project\main.o: ..\easylogger\inc\elog.h
+project\main.o: ..\easylogger\inc\elog_cfg.h
+project\main.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdbool.h
+project\main.o: ..\RTT\SEGGER_RTT.h
+project\main.o: ..\RTT\SEGGER_RTT_Conf.h
+project\main.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdlib.h
+project\main.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdarg.h
+project\main.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdio.h

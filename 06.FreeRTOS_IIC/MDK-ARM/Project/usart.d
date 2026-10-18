@@ -32,3 +32,8 @@ project\usart.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_pwr_ex.h
 project\usart.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim.h
 project\usart.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim_ex.h
 project\usart.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_uart.h
+project\usart.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdio.h
+project\usart.o: ..\RTT\SEGGER_RTT.h
+project\usart.o: ..\RTT\SEGGER_RTT_Conf.h
+project\usart.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdlib.h
+project\usart.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdarg.h
