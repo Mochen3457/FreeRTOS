@@ -26,6 +26,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "iic_hal.h"
+#include "mc_bsp_aht21_driver.h"
 #include <stdio.h>
 /* USER CODE END Includes */
 
@@ -55,6 +56,9 @@ static iic_bus_t iic_bus_instance = { // 第一条软件 IIC 总线的引脚配�
     .IIC_SCL_PORT = GPIOB,
     .IIC_SCL_PIN  = GPIO_PIN_6   // PB6 接 AHT21 的 SCL。
 };
+static bsp_aht21_driver_t aht21_driver_instance = {
+  .state = AHT21_DRIVER_UNBOUND // 显式初始化枚举，其余成员自动清零。
+};
 /* USER CODE END Variables */
 /* Definitions for defaultTask */
 osThreadId_t defaultTaskHandle;
@@ -66,6 +70,7 @@ const osThreadAttr_t defaultTask_attributes = {
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
+static aht21_status_t aht21_stage1_setup(void);
 static bool iic_init_myown(void);
 static bool phase0_probe_address(uint8_t address);
 static bool phase0_read_status(uint8_t *status);
@@ -120,7 +125,7 @@ void MX_FREERTOS_Init(void) {
 
 /* USER CODE BEGIN Header_StartDefaultTask */
 /**
-  * @brief  阶段 0：在默认任务中验证 AHT21 的 IIC 测量链路
+  * @brief  验证阶段 1 接口装配，再执行阶段 0 的硬件测量流程
   * @param  argument 未使用
   * @retval None
   */
@@ -133,6 +138,13 @@ void StartDefaultTask(void *argument)
 
   (void)argument;
   osDelay(pdMS_TO_TICKS(120U)); // 上电后先等待 120 ms，超过规格书要求的 100 ms。
+
+  if (aht21_stage1_setup() != AHT21_OK) { // 只装配一次，循环内不重复调用 inst。
+    printf("AHT21 stage1: setup failed\r\n");
+    for (;;) {
+      osDelay(pdMS_TO_TICKS(2000U));
+    }
+  }
 
   for(;;)
   {
@@ -168,18 +180,273 @@ void StartDefaultTask(void *argument)
 /* Private application code --------------------------------------------------*/
 /* USER CODE BEGIN Application */
 /**
+  * @brief Initializes the software IIC bus used on this board.
+  * @param bus IIC bus context supplied by the driver object.
+  * @retval AHT21_OK when both idle lines are high; otherwise an error.
+  */
+static aht21_status_t aht21_iic_init_myown(void *bus)
+{
+  iic_bus_t *iic_bus = (iic_bus_t *)bus; // 通用上下文还原为底层总线类型。
+
+  if (iic_bus == NULL || iic_bus->IIC_SDA_PORT == NULL ||
+      iic_bus->IIC_SCL_PORT == NULL || iic_bus->IIC_SDA_PIN == 0U ||
+      iic_bus->IIC_SCL_PIN == 0U) {
+    return AHT21_ERRORPARAMETER;
+  }
+
+  __HAL_RCC_GPIOB_CLK_ENABLE(); // 当前板的 SDA/SCL 均在 GPIOB；换端口时同步配置时钟。
+  IICInit(iic_bus);
+
+  if (HAL_GPIO_ReadPin(iic_bus->IIC_SDA_PORT, iic_bus->IIC_SDA_PIN) != GPIO_PIN_SET ||
+      HAL_GPIO_ReadPin(iic_bus->IIC_SCL_PORT, iic_bus->IIC_SCL_PIN) != GPIO_PIN_SET) {
+    return AHT21_ERRORRESOURCE;
+  }
+  return AHT21_OK;
+}
+
+/**
+  * @brief Adapts the START operation to the driver interface.
+  * @param bus IIC bus context.
+  * @retval AHT21_OK after issuing START; otherwise an error.
+  */
+static aht21_status_t aht21_iic_start_myown(void *bus)
+{
+  if (bus == NULL) {
+    return AHT21_ERRORPARAMETER;
+  }
+  IICStart((iic_bus_t *)bus); // 根据传入的实例选择引脚，不固定引用全局总线。
+  return AHT21_OK; // START 已发出；器件是否应答由后续 ACK 检查确定。
+}
+
+/**
+  * @brief Adapts the STOP operation to the driver interface.
+  * @param bus IIC bus context.
+  * @retval AHT21_OK after issuing STOP; otherwise an error.
+  */
+static aht21_status_t aht21_iic_stop_myown(void *bus)
+{
+  if (bus == NULL) {
+    return AHT21_ERRORPARAMETER;
+  }
+  IICStop((iic_bus_t *)bus);
+  return AHT21_OK;
+}
+
+/**
+  * @brief Adapts byte transmission to the driver interface.
+  * @param bus IIC bus context.
+  * @param data Byte to send.
+  * @retval AHT21_OK after sending the byte; otherwise an error.
+  */
+static aht21_status_t aht21_iic_send_byte_myown(void *bus, uint8_t data)
+{
+  if (bus == NULL) {
+    return AHT21_ERRORPARAMETER;
+  }
+  IICSendByte((iic_bus_t *)bus, data);
+  return AHT21_OK; // 发送字节与检查 ACK 是两个接口。
+}
+
+/**
+  * @brief Adapts byte reception to an output parameter and status return.
+  * @param bus IIC bus context.
+  * @param data Destination for the received byte.
+  * @retval AHT21_OK after receiving the byte; otherwise an error.
+  */
+static aht21_status_t aht21_iic_receive_byte_myown(void *bus, uint8_t *data)
+{
+  if (bus == NULL || data == NULL) {
+    return AHT21_ERRORPARAMETER;
+  }
+  *data = IICReceiveByte((iic_bus_t *)bus); // 数据经输出参数交回，返回值只表示操作状态。
+  return AHT21_OK;
+}
+
+/**
+  * @brief Converts the low-level ACK result to a driver status.
+  * @param bus IIC bus context.
+  * @retval AHT21_OK for ACK; AHT21_ERRORTIMEOUT for NACK.
+  */
+static aht21_status_t aht21_iic_wait_ack_myown(void *bus)
+{
+  if (bus == NULL) {
+    return AHT21_ERRORPARAMETER;
+  }
+  return IICWaitAck((iic_bus_t *)bus) ? AHT21_OK : AHT21_ERRORTIMEOUT;
+}
+
+/**
+  * @brief Adapts the controller ACK operation to the driver interface.
+  * @param bus IIC bus context.
+  * @retval AHT21_OK after sending ACK; otherwise an error.
+  */
+static aht21_status_t aht21_iic_send_ack_myown(void *bus)
+{
+  if (bus == NULL) {
+    return AHT21_ERRORPARAMETER;
+  }
+  IICSendAck((iic_bus_t *)bus);
+  return AHT21_OK;
+}
+
+/**
+  * @brief Adapts the controller NACK operation to the driver interface.
+  * @param bus IIC bus context.
+  * @retval AHT21_OK after sending NACK; otherwise an error.
+  */
+static aht21_status_t aht21_iic_send_no_ack_myown(void *bus)
+{
+  if (bus == NULL) {
+    return AHT21_ERRORPARAMETER;
+  }
+  IICSendNotAck((iic_bus_t *)bus);
+  return AHT21_OK;
+}
+
+/**
+  * @brief Supplies the HAL millisecond timebase to the driver.
+  * @param time_ms Destination for the current millisecond count.
+  * @retval AHT21_OK on success; otherwise an error.
+  */
+static aht21_status_t aht21_get_time_ms_myown(uint32_t *time_ms)
+{
+  if (time_ms == NULL) {
+    return AHT21_ERRORPARAMETER;
+  }
+  *time_ms = HAL_GetTick(); // HAL 的返回值单位为 ms。
+  return AHT21_OK;
+}
+
+#ifdef OS_SUPPORTING
+/**
+  * @brief Converts a millisecond delay request to CMSIS-RTOS ticks.
+  * @param delay_ms Requested delay in milliseconds.
+  * @retval AHT21_OK when osDelay succeeds; otherwise an error.
+  */
+static aht21_status_t aht21_delay_ms_myown(uint32_t delay_ms)
+{
+  uint64_t ticks;
+
+  if (delay_ms == 0U) {
+    return AHT21_OK;
+  }
+  // 向上取整到 RTOS tick，当前 1000 Hz 配置下 1 ms 对应 1 tick。
+  ticks = ((uint64_t)delay_ms * configTICK_RATE_HZ + 999U) / 1000U;
+  if (ticks > (uint64_t)portMAX_DELAY) {
+    return AHT21_ERRORPARAMETER;
+  }
+  return osDelay((uint32_t)ticks) == osOK ? AHT21_OK : AHT21_ERROR;
+}
+#endif
+
+/**
+  * @brief Binds phase 1 interfaces and checks the constructor error paths.
+  * @param None
+  * @retval AHT21_OK when all binding checks pass; otherwise an error.
+  */
+static aht21_status_t aht21_stage1_setup(void)
+{
+  // static 保证操作表在 driver 对象的整个使用期间有效；const 防止误改。
+  static const aht21_operations_t iic_ops = {
+    .pf_iic_init = aht21_iic_init_myown,
+    .pf_iic_deinit = NULL, // 暂未实现的可选接口。
+    .pf_iic_start = aht21_iic_start_myown,
+    .pf_iic_stop = aht21_iic_stop_myown,
+    .pf_iic_wait_ack = aht21_iic_wait_ack_myown,
+    .pf_iic_send_ack = aht21_iic_send_ack_myown,
+    .pf_iic_send_no_ack = aht21_iic_send_no_ack_myown,
+    .pf_iic_send_byte = aht21_iic_send_byte_myown,
+    .pf_iic_receive_byte = aht21_iic_receive_byte_myown,
+    .pf_critical_enter = NULL, // 阶段 1 单任务使用；暂不装配临界区钩子。
+    .pf_critical_exit = NULL
+  };
+  static const time_base_ms_t time_ops = {
+    .pf_get_time_ms = aht21_get_time_ms_myown
+  };
+#ifdef OS_SUPPORTING
+  static const os_delay_t delay_ops = {
+    .pf_os_delay_ms = aht21_delay_ms_myown
+  };
+#endif
+  bsp_aht21_driver_t invalid_instance = {.state = AHT21_DRIVER_UNBOUND};
+  aht21_operations_t invalid_ops = iic_ops;
+  aht21_status_t missing_ret;
+  aht21_status_t bind_ret;
+  aht21_status_t repeat_ret;
+  aht21_status_t time_ret;
+  uint32_t now_ms = 0U;
+
+  invalid_ops.pf_iic_start = NULL; // 缺少必需回调，应拒绝装配且不修改对象。
+  missing_ret = aht21_driver_inst(&invalid_instance, &invalid_ops, &iic_bus_instance,
+#ifdef OS_SUPPORTING
+                                  &delay_ops,
+#endif
+                                  &time_ops);
+  if (missing_ret != AHT21_ERRORPARAMETER ||
+      invalid_instance.state != AHT21_DRIVER_UNBOUND ||
+      invalid_instance.p_aht21_opes_inst != NULL) {
+    printf("AHT21 stage1: missing-callback check failed\r\n");
+    return AHT21_ERROR;
+  }
+
+  bind_ret = aht21_driver_inst(&aht21_driver_instance, &iic_ops, &iic_bus_instance,
+#ifdef OS_SUPPORTING
+                               &delay_ops,
+#endif
+                               &time_ops);
+  printf("AHT21 stage1: inst=%d, state=%d, ready=%u, timeout=%lu ms\r\n",
+         (int)bind_ret, (int)aht21_driver_instance.state,
+         (unsigned int)aht21_driver_instance.is_sensor_ready,
+         (unsigned long)aht21_driver_instance.measurement_timeout_ms);
+  if (bind_ret != AHT21_OK || aht21_driver_instance.state != AHT21_DRIVER_BOUND ||
+      aht21_driver_instance.bus_context != &iic_bus_instance ||
+      aht21_driver_instance.p_aht21_opes_inst != &iic_ops ||
+      aht21_driver_instance.p_time_base_ms != &time_ops ||
+      aht21_driver_instance.is_sensor_ready != 0U ||
+      aht21_driver_instance.measurement_timeout_ms != AHT21_DEFAULT_TIMEOUT_MS ||
+      aht21_driver_instance.pf_init != NULL ||
+      aht21_driver_instance.pf_read_temp_humi != NULL) {
+    return AHT21_ERROR;
+  }
+
+  repeat_ret = aht21_driver_inst(&aht21_driver_instance, &iic_ops, &iic_bus_instance,
+#ifdef OS_SUPPORTING
+                                 &delay_ops,
+#endif
+                                 &time_ops);
+  printf("AHT21 stage1: missing_callback=%d, repeat_inst=%d\r\n",
+         (int)missing_ret, (int)repeat_ret);
+  if (repeat_ret != AHT21_ERRORRESOURCE) {
+    return AHT21_ERROR;
+  }
+
+  time_ret = aht21_driver_instance.p_time_base_ms->pf_get_time_ms(&now_ms);
+  if (time_ret != AHT21_OK) {
+    return time_ret;
+  }
+#ifdef OS_SUPPORTING
+  if (aht21_driver_instance.p_os_time_delay != &delay_ops) {
+    return AHT21_ERROR;
+  }
+  time_ret = aht21_driver_instance.p_os_time_delay->pf_os_delay_ms(1U);
+  if (time_ret != AHT21_OK) {
+    return time_ret;
+  }
+#endif
+  printf("AHT21 stage1: binding checks passed, time=%lu ms\r\n",
+         (unsigned long)now_ms);
+  return AHT21_OK; // 仅装配完成；阶段 2 前不调用两个传感器方法。
+}
+
+/**
   * @brief 初始化第一条软件 IIC 总线，并检查空闲电平
   * @param None
   * @retval true 为 SDA/SCL 均为高；false 为至少一条线被拉低
   */
 static bool iic_init_myown(void)
 {
-  __HAL_RCC_GPIOB_CLK_ENABLE(); // PB7、PB6 所在的 GPIOB 必须先开启时钟。
-  IICInit(&iic_bus_instance); // 配置为开漏输出、无内部上拉，需外部上拉电阻。
-  return HAL_GPIO_ReadPin(iic_bus_instance.IIC_SDA_PORT,
-                          iic_bus_instance.IIC_SDA_PIN) == GPIO_PIN_SET &&
-         HAL_GPIO_ReadPin(iic_bus_instance.IIC_SCL_PORT,
-                          iic_bus_instance.IIC_SCL_PIN) == GPIO_PIN_SET;
+  // 阶段 0 的布尔接口保留，初始化实现复用阶段 1 的真实适配函数。
+  return aht21_iic_init_myown(&iic_bus_instance) == AHT21_OK;
 }
 
 /**

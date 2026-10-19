@@ -340,7 +340,7 @@
               <MiscControls></MiscControls>
               <Define>USE_HAL_DRIVER,STM32F411xE</Define>
               <Undefine></Undefine>
-              <IncludePath>../Core/Inc;../Core/IIC;../Drivers/STM32F4xx_HAL_Driver/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy;../Middlewares/Third_Party/FreeRTOS/Source/include;../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2;../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F;../Drivers/CMSIS/Device/ST/STM32F4xx/Include;../Drivers/CMSIS/Include;..\RTT;..\easylogger\inc;..\Core\IIC</IncludePath>
+              <IncludePath>../Core/Inc;../Core/IIC;../Drivers/STM32F4xx_HAL_Driver/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy;../Middlewares/Third_Party/FreeRTOS/Source/include;../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2;../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F;../Drivers/CMSIS/Device/ST/STM32F4xx/Include;../Drivers/CMSIS/Include;..\RTT;..\easylogger\inc;..\BSP\IIC;..\BSP\AHT21\driver\Src;..\BSP\AHT21\driver\Inc</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -627,14 +627,27 @@
           </Files>
         </Group>
         <Group>
-          <GroupName>Core</GroupName>
+          <GroupName>BSP/IIC</GroupName>
           <Files>
             <File>
               <FileName>iic_hal.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Core\IIC\iic_hal.c</FilePath>
+              <FilePath>..\BSP\IIC\iic_hal.c</FilePath>
             </File>
           </Files>
+        </Group>
+        <Group>
+          <GroupName>BSP/AHT21/driver</GroupName>
+          <Files>
+            <File>
+              <FileName>mc_bsp_aht21_driver.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\BSP\AHT21\driver\Src\mc_bsp_aht21_driver.c</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>BSP/AHT21/handle</GroupName>
         </Group>
         <Group>
           <GroupName>::CMSIS</GroupName>

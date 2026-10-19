@@ -1,3 +1,28 @@
+/******************************************************************************
+ * Copyright (C) 2026 Mochen, Inc.(Gmbh) or its affiliates.
+ *
+ * All Rights Reserved.
+ *
+ * @file iic_hal.h
+ *
+ * @par dependencies
+ * - stdbool.h
+ * - stdint.h
+ * - stm32f4xx_hal.h
+ *
+ * @author Mochen
+ *
+ * @brief Defines software IIC bus instances and GPIO, transfer, and ACK/NACK APIs.
+ *
+ * Usage:
+ * Include this header and create one iic_bus_t instance for each SDA/SCL pin pair.
+ * Enable the GPIO clocks, call IICInit(), then pass the instance to IIC functions.
+ *
+ * @version V1.0 2026-10-17
+ *
+ * @note 1 tab == 4 spaces
+ *
+ *****************************************************************************/
 #ifndef IIC_HAL_H
 #define IIC_HAL_H
 

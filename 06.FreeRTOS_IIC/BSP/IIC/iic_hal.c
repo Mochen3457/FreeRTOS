@@ -1,3 +1,28 @@
+/******************************************************************************
+ * Copyright (C) 2026 Mochen, Inc.(Gmbh) or its affiliates.
+ *
+ * All Rights Reserved.
+ *
+ * @file iic_hal.c
+ *
+ * @par dependencies
+ * - iic_hal.h
+ * - stm32f4xx_hal.h (included via iic_hal.h)
+ *
+ * @author Mochen
+ *
+ * @brief Implements software IIC using STM32 HAL GPIO and DWT microsecond delays.
+ *
+ * Usage:
+ * Configure the SDA/SCL pins in iic_bus_t and enable their GPIO clocks.
+ * Call IICInit(), then pass the bus instance to transfer and ACK/NACK functions.
+ * Both SDA and SCL require external pull-up resistors.
+ *
+ * @version V1.0 2026-10-17
+ *
+ * @note 1 tab == 4 spaces
+ *
+ *****************************************************************************/
 #include "iic_hal.h"
 
 // 时钟高、低电平各至少保持 5 us；HAL GPIO 调用还会增加实际时长。
