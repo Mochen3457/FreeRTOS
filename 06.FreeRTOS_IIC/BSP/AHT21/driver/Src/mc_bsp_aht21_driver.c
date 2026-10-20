@@ -48,57 +48,164 @@ aht21_status_t aht21_driver_inst(
 #endif
     const time_base_ms_t * const time_base)
 {
+#ifdef DEBUG
+    DEBUG_OUT("AHT21 inst: begin argument checks\r\n");
+#endif
+
     /******************* Check Arguments *************************************/
 
-    // 先检查指针，再访问指针指向的成员。
-    if (self == NULL ||
-        aht21_ops == NULL ||
-        bus_context == NULL ||
-        time_base == NULL)
+    // 分别检查指针，便于从日志定位具体缺少的参数。
+    if (self == NULL)
     {
+#ifdef DEBUG
+        DEBUG_OUT("AHT21 inst ERROR: self is NULL, ret=AHT21_ERRORPARAMETER\r\n");
+#endif
+        return AHT21_ERRORPARAMETER;
+    }
+
+    if (aht21_ops == NULL)
+    {
+#ifdef DEBUG
+        DEBUG_OUT("AHT21 inst ERROR: aht21_ops is NULL, ret=AHT21_ERRORPARAMETER\r\n");
+#endif
+        return AHT21_ERRORPARAMETER;
+    }
+
+    if (bus_context == NULL)
+    {
+#ifdef DEBUG
+        DEBUG_OUT("AHT21 inst ERROR: bus_context is NULL, ret=AHT21_ERRORPARAMETER\r\n");
+#endif
+        return AHT21_ERRORPARAMETER;
+    }
+
+    if (time_base == NULL)
+    {
+#ifdef DEBUG
+        DEBUG_OUT("AHT21 inst ERROR: time_base is NULL, ret=AHT21_ERRORPARAMETER\r\n");
+#endif
         return AHT21_ERRORPARAMETER;
     }
 
 #ifdef OS_SUPPORTING
     if (os_delay == NULL)
     {
+#ifdef DEBUG
+        DEBUG_OUT("AHT21 inst ERROR: os_delay is NULL, ret=AHT21_ERRORPARAMETER\r\n");
+#endif
         return AHT21_ERRORPARAMETER;
     }
 #endif
 
     /******************* Check Object State **********************************/
 
+#ifdef DEBUG
+    DEBUG_OUT("AHT21 inst: arguments OK, checking object state\r\n");
+#endif
+
     // 已装配的对象不允许再次装配，避免覆盖正在使用的接口。
     if (self->state == AHT21_DRIVER_BOUND)
     {
+#ifdef DEBUG
+        DEBUG_OUT("AHT21 inst ERROR: object already bound, ret=AHT21_ERRORRESOURCE\r\n");
+#endif
         return AHT21_ERRORRESOURCE;
     }
 
     // 调用者必须先将对象初始化为 UNBOUND 状态。
     if (self->state != AHT21_DRIVER_UNBOUND)
     {
+#ifdef DEBUG
+        DEBUG_OUT("AHT21 inst ERROR: invalid object state, ret=AHT21_ERRORPARAMETER\r\n");
+#endif
         return AHT21_ERRORPARAMETER;
     }
 
     /******************* Check Required Interfaces ***************************/
 
-    // 操作表存在，还要确认其中的必需函数已经填入。
-    if (aht21_ops->pf_iic_init == NULL ||
-        aht21_ops->pf_iic_start == NULL ||
-        aht21_ops->pf_iic_stop == NULL ||
-        aht21_ops->pf_iic_wait_ack == NULL ||
-        aht21_ops->pf_iic_send_ack == NULL ||
-        aht21_ops->pf_iic_send_no_ack == NULL ||
-        aht21_ops->pf_iic_send_byte == NULL ||
-        aht21_ops->pf_iic_receive_byte == NULL ||
-        time_base->pf_get_time_ms == NULL)
+#ifdef DEBUG
+    DEBUG_OUT("AHT21 inst: object state OK, checking callbacks\r\n");
+#endif
+
+    // 每个必需回调单独检查，日志直接指出未装配的函数。
+    if (aht21_ops->pf_iic_init == NULL)
     {
+#ifdef DEBUG
+        DEBUG_OUT("AHT21 inst ERROR: pf_iic_init is NULL, ret=AHT21_ERRORPARAMETER\r\n");
+#endif
+        return AHT21_ERRORPARAMETER;
+    }
+
+    if (aht21_ops->pf_iic_start == NULL)
+    {
+#ifdef DEBUG
+        DEBUG_OUT("AHT21 inst ERROR: pf_iic_start is NULL, ret=AHT21_ERRORPARAMETER\r\n");
+#endif
+        return AHT21_ERRORPARAMETER;
+    }
+
+    if (aht21_ops->pf_iic_stop == NULL)
+    {
+#ifdef DEBUG
+        DEBUG_OUT("AHT21 inst ERROR: pf_iic_stop is NULL, ret=AHT21_ERRORPARAMETER\r\n");
+#endif
+        return AHT21_ERRORPARAMETER;
+    }
+
+    if (aht21_ops->pf_iic_wait_ack == NULL)
+    {
+#ifdef DEBUG
+        DEBUG_OUT("AHT21 inst ERROR: pf_iic_wait_ack is NULL, ret=AHT21_ERRORPARAMETER\r\n");
+#endif
+        return AHT21_ERRORPARAMETER;
+    }
+
+    if (aht21_ops->pf_iic_send_ack == NULL)
+    {
+#ifdef DEBUG
+        DEBUG_OUT("AHT21 inst ERROR: pf_iic_send_ack is NULL, ret=AHT21_ERRORPARAMETER\r\n");
+#endif
+        return AHT21_ERRORPARAMETER;
+    }
+
+    if (aht21_ops->pf_iic_send_no_ack == NULL)
+    {
+#ifdef DEBUG
+        DEBUG_OUT("AHT21 inst ERROR: pf_iic_send_no_ack is NULL, ret=AHT21_ERRORPARAMETER\r\n");
+#endif
+        return AHT21_ERRORPARAMETER;
+    }
+
+    if (aht21_ops->pf_iic_send_byte == NULL)
+    {
+#ifdef DEBUG
+        DEBUG_OUT("AHT21 inst ERROR: pf_iic_send_byte is NULL, ret=AHT21_ERRORPARAMETER\r\n");
+#endif
+        return AHT21_ERRORPARAMETER;
+    }
+
+    if (aht21_ops->pf_iic_receive_byte == NULL)
+    {
+#ifdef DEBUG
+        DEBUG_OUT("AHT21 inst ERROR: pf_iic_receive_byte is NULL, ret=AHT21_ERRORPARAMETER\r\n");
+#endif
+        return AHT21_ERRORPARAMETER;
+    }
+
+    if (time_base->pf_get_time_ms == NULL)
+    {
+#ifdef DEBUG
+        DEBUG_OUT("AHT21 inst ERROR: pf_get_time_ms is NULL, ret=AHT21_ERRORPARAMETER\r\n");
+#endif
         return AHT21_ERRORPARAMETER;
     }
 
 #ifdef OS_SUPPORTING
     if (os_delay->pf_os_delay_ms == NULL)
     {
+#ifdef DEBUG
+        DEBUG_OUT("AHT21 inst ERROR: pf_os_delay_ms is NULL, ret=AHT21_ERRORPARAMETER\r\n");
+#endif
         return AHT21_ERRORPARAMETER;
     }
 #endif
@@ -107,12 +214,19 @@ aht21_status_t aht21_driver_inst(
     if ((aht21_ops->pf_critical_enter == NULL) !=
         (aht21_ops->pf_critical_exit == NULL))
     {
+#ifdef DEBUG
+        DEBUG_OUT("AHT21 inst ERROR: critical enter/exit must be paired, ret=AHT21_ERRORPARAMETER\r\n");
+#endif
         return AHT21_ERRORPARAMETER;
     }
 
     // pf_iic_deinit 为可选接口，本阶段不要求提供。
 
     /******************* Bind External Interfaces ****************************/
+
+#ifdef DEBUG
+    DEBUG_OUT("AHT21 inst: callbacks OK, binding interfaces\r\n");
+#endif
 
     self->p_aht21_opes_inst = aht21_ops;
     self->p_time_base_ms = time_base;
@@ -123,6 +237,10 @@ aht21_status_t aht21_driver_inst(
 #endif
 
     /******************* Initialize Object Data *******************************/
+
+#ifdef DEBUG
+    DEBUG_OUT("AHT21 inst: interfaces bound, setting object defaults\r\n");
+#endif
 
     self->is_sensor_ready = 0U; // 尚未检查真实传感器。
     self->last_status = 0U;     // 尚未读取传感器状态。
@@ -138,6 +256,11 @@ aht21_status_t aht21_driver_inst(
 
     // 所有检查和装配完成后，最后修改对象状态。
     self->state = AHT21_DRIVER_BOUND;
+
+#ifdef DEBUG
+    // 这里只完成软件装配，传感器初始化和测量方法留待阶段 2 实现。
+    DEBUG_OUT("AHT21 inst: binding complete, sensor not initialized, ret=AHT21_OK\r\n");
+#endif
 
     return AHT21_OK;
 }
