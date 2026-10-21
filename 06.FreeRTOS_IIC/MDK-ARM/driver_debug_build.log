@@ -1,8 +1,16 @@
 *** Using Compiler 'V5.06 update 7 (build 960)', folder: 'D:\Keil5\Keil_v5\ARM\ARMCC\Bin'
 Build target 'Project'
 compiling mc_bsp_aht21_driver.c...
+..\BSP\AHT21\driver\Src\mc_bsp_aht21_driver.c(35): warning:  #177-D: function "aht21_check_bound"  was declared but never referenced
+  static aht21_status_t aht21_check_bound(bsp_aht21_driver_t *self)
+..\BSP\AHT21\driver\Src\mc_bsp_aht21_driver.c(118): warning:  #177-D: function "aht21_write_command"  was declared but never referenced
+  static aht21_status_t aht21_write_command(
+..\BSP\AHT21\driver\Src\mc_bsp_aht21_driver.c(216): warning:  #177-D: function "aht21_read_status"  was declared but never referenced
+  static aht21_status_t aht21_read_status(
+..\BSP\AHT21\driver\Src\mc_bsp_aht21_driver.c: 3 warnings, 0 errors
+compiling freertos.c...
 linking...
 Program Size: Code=24332 RO-data=2608 RW-data=220 ZI-data=32148  
 FromELF: creating hex file...
-"Project\Project.axf" - 0 Error(s), 0 Warning(s).
-Build Time Elapsed:  00:00:00
+"Project\Project.axf" - 0 Error(s), 3 Warning(s).
+Build Time Elapsed:  00:00:01

@@ -15,7 +15,7 @@
  *
  * Usage:
  * Zero-initialize the object and bind persistent bus and timing interfaces with inst().
- * Phase 1 validates binding only; sensor methods will be implemented in phase 2.
+ * After binding, initialize the sensor and read samples through the object methods.
  *
  * @version V1.0 2026-10-17
  *
@@ -34,7 +34,7 @@
 //******************************* Defines ***********************************// 
 #define OS_SUPPORTING            /* Enable if OS support is available        */
 #define DEBUG                    /* Enable debugging                         */
-#define DEBUG_OUT(X)   printf(X) /* Outputs debug information                */ 
+#define DEBUG_OUT(...) printf(__VA_ARGS__) /* Supports formatted debug output */
 
 /* Device address and measurement command */
 #define AHT21_IIC_ADDR_7BIT          0x38U
@@ -120,7 +120,7 @@ struct bsp_aht21_driver
     uint8_t last_status;        // 最近读到的 AHT21 状态字节。
 
     /******************* Measurement Configuration ***************************/
-    uint32_t measurement_timeout_ms; // 从触发测量开始计算的超时时间。
+    uint32_t measurement_timeout_ms; // 从触发测量前到读完数据帧的总超时时间。
 
     /******************* Interface Pointers **********************************/
     const aht21_operations_t *p_aht21_opes_inst; // IIC 操作表。
