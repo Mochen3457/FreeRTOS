@@ -44,5 +44,6 @@ project\freertos.o: ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cms
 project\freertos.o: ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os2.h
 project\freertos.o: ..\BSP\IIC\iic_hal.h
 project\freertos.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdbool.h
+project\freertos.o: ..\BSP\AHT21\handle\Inc\mc_bsp_aht21_handle.h
 project\freertos.o: ..\BSP\AHT21\driver\Inc\mc_bsp_aht21_driver.h
 project\freertos.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdio.h

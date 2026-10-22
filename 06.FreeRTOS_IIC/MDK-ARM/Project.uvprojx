@@ -340,7 +340,7 @@
               <MiscControls></MiscControls>
               <Define>USE_HAL_DRIVER,STM32F411xE</Define>
               <Undefine></Undefine>
-              <IncludePath>../Core/Inc;../Core/IIC;../Drivers/STM32F4xx_HAL_Driver/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy;../Middlewares/Third_Party/FreeRTOS/Source/include;../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2;../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F;../Drivers/CMSIS/Device/ST/STM32F4xx/Include;../Drivers/CMSIS/Include;..\RTT;..\easylogger\inc;..\BSP\IIC;..\BSP\AHT21\driver\Src;..\BSP\AHT21\driver\Inc</IncludePath>
+              <IncludePath>../Core/Inc;../Core/IIC;../Drivers/STM32F4xx_HAL_Driver/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy;../Middlewares/Third_Party/FreeRTOS/Source/include;../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2;../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F;../Drivers/CMSIS/Device/ST/STM32F4xx/Include;../Drivers/CMSIS/Include;..\RTT;..\easylogger\inc;..\BSP\IIC;..\BSP\AHT21\driver\Src;..\BSP\AHT21\driver\Inc;..\BSP\AHT21\handle\Src;..\BSP\AHT21\handle\Inc</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -648,6 +648,13 @@
         </Group>
         <Group>
           <GroupName>BSP/AHT21/handle</GroupName>
+          <Files>
+            <File>
+              <FileName>mc_bsp_aht21_handle.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\BSP\AHT21\handle\Src\mc_bsp_aht21_handle.c</FilePath>
+            </File>
+          </Files>
         </Group>
         <Group>
           <GroupName>::CMSIS</GroupName>

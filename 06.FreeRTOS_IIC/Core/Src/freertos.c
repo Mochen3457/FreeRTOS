@@ -26,7 +26,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "iic_hal.h"
-#include "mc_bsp_aht21_driver.h"
+#include "mc_bsp_aht21_handle.h"
 #include <stdio.h>
 /* USER CODE END Includes */
 
@@ -56,6 +56,8 @@ static iic_bus_t iic_bus_instance = { // 第一条软件 IIC 总线的引脚配�
 static bsp_aht21_driver_t aht21_driver_instance = {
   .state = AHT21_DRIVER_UNBOUND // 显式初始化枚举，其余成员自动清零。
 };
+static bsp_aht21_handle_t aht21_handle_instance = {0};
+static aht21_device_id_t aht21_device_id = AHT21_NOT_INITIALIZED;
 /* USER CODE END Variables */
 /* Definitions for defaultTask */
 osThreadId_t defaultTaskHandle;
@@ -68,6 +70,9 @@ const osThreadAttr_t defaultTask_attributes = {
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
 static aht21_status_t aht21_stage2_setup(void);
+static aht21_status_t aht21_application_setup(void);
+static void aht21_halt(aht21_status_t ret);
+static void aht21_print_sample(const char *prefix, const aht21_sample_t *sample);
 /* USER CODE END FunctionPrototypes */
 
 void StartDefaultTask(void *argument);
@@ -116,7 +121,7 @@ void MX_FREERTOS_Init(void) {
 
 /* USER CODE BEGIN Header_StartDefaultTask */
 /**
-  * @brief  装配阶段 2 driver，并通过对象同步读取温湿度
+  * @brief  阶段 3 的装配和 APP 示例
   * @param  argument 未使用
   * @retval None
   */
@@ -126,65 +131,36 @@ void StartDefaultTask(void *argument)
     /* USER CODE BEGIN StartDefaultTask */
     aht21_status_t ret;
     aht21_sample_t sample;
-    int32_t temperature_x100;
-    uint32_t humidity_x100;
-    uint32_t abs_temperature;
-
     (void)argument;
-
-    // 软件装配只执行一次；失败后不能调用空的方法指针。
     ret = aht21_stage2_setup();
-    if (ret != AHT21_OK)
-    {
-        for (;;)
-        {
-            osDelay(pdMS_TO_TICKS(2000U));
-        }
-    }
-
+    if (ret != AHT21_OK) aht21_halt(ret);
+    // inst 不重复调用；只有硬件初始化失败时稍后重试 init。
     for (;;)
     {
+        ret = aht21_driver_instance.pf_init(&aht21_driver_instance);
+        if (ret == AHT21_OK) break;
+        printf("AHT21 init failed=%d; retry in 2 s\r\n", (int)ret);
+        osDelay(pdMS_TO_TICKS(2000U));
+    }
+    ret = aht21_application_setup();
+    if (ret != AHT21_OK) aht21_halt(ret);
+    for (;;)
+    {
+
         if (aht21_driver_instance.is_sensor_ready == 0U)
         {
             ret = aht21_driver_instance.pf_init(&aht21_driver_instance);
-            if (ret != AHT21_OK)
-            {
-                printf("AHT21 stage2: init failed, ret=%d, status=0x%02X\r\n",
-                       (int)ret,
-                       (unsigned int)aht21_driver_instance.last_status);
-                osDelay(pdMS_TO_TICKS(2000U));
-                continue; // 初始化未成功，不开始测量。
-            }
-        }
-
-        ret = aht21_driver_instance.pf_read_temp_humi(
-            &aht21_driver_instance,
-            &sample);
-
-        if (ret == AHT21_OK)
-        {
-            // 仅为显示转换成百分之一单位，避免 printf 的浮点格式支持差异。
-            temperature_x100 = (int32_t)(sample.temperature_c * 100.0f);
-            humidity_x100 = (uint32_t)(sample.humidity_rh * 100.0f);
-            abs_temperature = temperature_x100 < 0 ?
-                (uint32_t)(-temperature_x100) : (uint32_t)temperature_x100;
-
-            printf("AHT21 stage2: T=%s%lu.%02lu C, RH=%lu.%02lu %%\r\n",
-                   temperature_x100 < 0 ? "-" : "",
-                   (unsigned long)(abs_temperature / 100U),
-                   (unsigned long)(abs_temperature % 100U),
-                   (unsigned long)(humidity_x100 / 100U),
-                   (unsigned long)(humidity_x100 % 100U));
         }
         else
         {
-            // 失败分支不读取 sample，避免误报上一次采样结果。
-            printf("AHT21 stage2: read failed, ret=%d, last_status=0x%02X\r\n",
-                   (int)ret,
-                   (unsigned int)aht21_driver_instance.last_status);
+            ret = AHT21_OK;
         }
-
-        // 当前工程 tick 为 1 ms；保持原来的约 2 秒采样间隔。
+        if (ret == AHT21_OK)
+        {
+            ret = aht21_driver_instance.pf_read_temp_humi(&aht21_driver_instance, &sample);
+        }
+        if (ret == AHT21_OK) aht21_print_sample("AHT21 stage3", &sample);
+        else printf("AHT21 stage3: read failed=%d\r\n", (int)ret);
         osDelay(pdMS_TO_TICKS(2000U));
     }
     /* USER CODE END StartDefaultTask */
@@ -192,6 +168,7 @@ void StartDefaultTask(void *argument)
 
 /* Private application code --------------------------------------------------*/
 /* USER CODE BEGIN Application */
+
 /**
   * @brief Initializes the software IIC bus used on this board.
   * @param bus IIC bus context supplied by the driver object.
@@ -409,4 +386,52 @@ static aht21_status_t aht21_stage2_setup(void)
     return AHT21_OK;
 }
 
-/* USER CODE END Application */
+
+static aht21_status_t aht21_application_setup(void)
+{
+    static const aht21_handle_operations_t operations = {
+        .pf_get_time_ms = aht21_get_time_ms_myown
+    };
+    aht21_status_t ret;
+    bsp_aht21_driver_t *found = NULL;
+    aht21_device_id_t duplicate_id = AHT21_NOT_INITIALIZED;
+
+    ret = aht21_handle_inst(&aht21_handle_instance, &operations);
+    if (ret != AHT21_OK) return ret;
+    ret = aht21_handle_register(&aht21_handle_instance, &aht21_driver_instance,
+                                &aht21_device_id);
+    if (ret != AHT21_OK) return ret;
+
+    if (aht21_device_id != AHT21_1 ||
+        aht21_handle_lookup(&aht21_handle_instance, AHT21_1, &found) != AHT21_OK ||
+        found != &aht21_driver_instance ||
+        aht21_handle_register(&aht21_handle_instance, &aht21_driver_instance,
+                              &duplicate_id) != AHT21_ERRORRESOURCE)
+        return AHT21_ERROR;
+
+    // 验证非法 ID，避免访问注册表之外的位置。
+    if (aht21_handle_lookup(&aht21_handle_instance, AHT21_NOT_INITIALIZED,
+                            &found) != AHT21_ERRORPARAMETER)
+        return AHT21_ERROR;
+    printf("AHT21 stage3: shared registration checks passed, id=%u\r\n",
+           (unsigned int)aht21_device_id);
+    return AHT21_OK;
+}
+
+static void aht21_halt(aht21_status_t ret)
+{
+    printf("AHT21 startup failed: %d\r\n", (int)ret);
+    for (;;) osDelay(pdMS_TO_TICKS(2000U));
+}
+
+static void aht21_print_sample(const char *prefix, const aht21_sample_t *sample)
+{
+    int32_t temperature = (int32_t)(sample->temperature_c * 100.0f);
+    uint32_t humidity = (uint32_t)(sample->humidity_rh * 100.0f);
+    uint32_t magnitude = temperature < 0 ? (uint32_t)(-temperature) :
+                                           (uint32_t)temperature;
+    printf("%s: T=%s%lu.%02lu C, RH=%lu.%02lu %%\r\n", prefix,
+           temperature < 0 ? "-" : "",
+           (unsigned long)(magnitude / 100U), (unsigned long)(magnitude % 100U),
+           (unsigned long)(humidity / 100U), (unsigned long)(humidity % 100U));
+}
