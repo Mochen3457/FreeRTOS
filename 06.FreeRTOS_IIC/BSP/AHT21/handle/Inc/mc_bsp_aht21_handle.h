@@ -45,6 +45,33 @@ typedef enum
 #define AHT21_WAIT_FOREVER    UINT32_MAX
 typedef void (*aht21_worker_entry_t)(void *argument);
 
+typedef enum {
+    AHT21_RESULT_DELIVERED_ONLY = 0, // 阶段 4 只证明消息送达。
+    AHT21_RESULT_MEASUREMENT         // 阶段 5 起表示真实采样结果。
+} aht21_result_kind_t;
+
+typedef struct {
+    aht21_device_id_t device_id;
+    uint32_t request_id;
+    aht21_result_kind_t kind;
+    aht21_status_t status;
+    uint8_t sample_valid;
+    uint8_t from_cache;
+    uint32_t timestamp_ms;
+    aht21_sample_t sample;
+} aht21_result_t;
+
+// result 只在本次回调期间有效；需要留存时复制结构体，不保存该指针。
+typedef void (*aht21_result_callback_t)(const aht21_result_t *result, void *context);
+
+typedef struct {
+    aht21_device_id_t device_id;
+    uint32_t request_id;
+    uint8_t force_fresh;
+    aht21_result_callback_t callback;
+    void *callback_context; // 若不为 NULL，指向的对象必须一直存活到回调结束。
+} aht21_request_t;
+
 typedef struct {
     aht21_status_t (*pf_get_time_ms)(uint32_t *time_ms);
     // 下列队列、线程和延时接口在阶段 4 才要求装配。
@@ -64,6 +91,9 @@ typedef struct {
     uint8_t device_count;
     bsp_aht21_driver_t *drivers[AHT21_HANDLE_CAPACITY];
     const aht21_handle_operations_t *ops;
+
+    void *queue_context;
+    void *thread_context;
 } bsp_aht21_handle_t;
 
 // self 须清零；ops 和 driver 必须长期有效；所有注册在启动 worker 前完成。
@@ -75,5 +105,12 @@ aht21_status_t aht21_handle_register(bsp_aht21_handle_t *self,
 aht21_status_t aht21_handle_lookup(bsp_aht21_handle_t *self,
                                     aht21_device_id_t device_id,
                                     bsp_aht21_driver_t **driver);
+
+aht21_status_t aht21_handle_start(bsp_aht21_handle_t *self);
+aht21_status_t aht21_handle_submit(bsp_aht21_handle_t *self,
+                                    const aht21_request_t *request);
+// worker 每次取出并处理一条消息；测试也可以用 timeout_ms=0 调用一次。
+aht21_status_t aht21_handle_process_one(bsp_aht21_handle_t *self,
+                                         uint32_t timeout_ms);
 
 #endif /* MC_BSP_AHT21_HANDLE_H */

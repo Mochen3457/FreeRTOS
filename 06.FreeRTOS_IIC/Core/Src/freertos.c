@@ -73,6 +73,7 @@ static aht21_status_t aht21_stage2_setup(void);
 static aht21_status_t aht21_application_setup(void);
 static void aht21_halt(aht21_status_t ret);
 static void aht21_print_sample(const char *prefix, const aht21_sample_t *sample);
+static void aht21_app_result(const aht21_result_t *result, void *context);
 /* USER CODE END FunctionPrototypes */
 
 void StartDefaultTask(void *argument);
@@ -121,7 +122,7 @@ void MX_FREERTOS_Init(void) {
 
 /* USER CODE BEGIN Header_StartDefaultTask */
 /**
-  * @brief  阶段 3 的装配和 APP 示例
+  * @brief  阶段 4 的装配和 APP 示例
   * @param  argument 未使用
   * @retval None
   */
@@ -130,7 +131,9 @@ void StartDefaultTask(void *argument)
 {
     /* USER CODE BEGIN StartDefaultTask */
     aht21_status_t ret;
-    aht21_sample_t sample;
+    uint32_t request_id = 0U;
+    aht21_request_t request;
+    uint32_t index;
     (void)argument;
     ret = aht21_stage2_setup();
     if (ret != AHT21_OK) aht21_halt(ret);
@@ -147,20 +150,18 @@ void StartDefaultTask(void *argument)
     for (;;)
     {
 
-        if (aht21_driver_instance.is_sensor_ready == 0U)
+        // 每轮提交两条：阶段 4 看送达顺序；阶段 5 看第二条命中缓存。
+        for (index = 0U; index < 2U; ++index)
         {
-            ret = aht21_driver_instance.pf_init(&aht21_driver_instance);
+            request.device_id = AHT21_1; // 当前只使用第一个设备。
+            request.request_id = ++request_id;
+            request.force_fresh = 0U;
+            request.callback = aht21_app_result;
+            request.callback_context = NULL;
+            ret = aht21_handle_submit(&aht21_handle_instance, &request);
+            printf("AHT21 submit: request=%lu ret=%d\r\n",
+                   (unsigned long)request.request_id, (int)ret);
         }
-        else
-        {
-            ret = AHT21_OK;
-        }
-        if (ret == AHT21_OK)
-        {
-            ret = aht21_driver_instance.pf_read_temp_humi(&aht21_driver_instance, &sample);
-        }
-        if (ret == AHT21_OK) aht21_print_sample("AHT21 stage3", &sample);
-        else printf("AHT21 stage3: read failed=%d\r\n", (int)ret);
         osDelay(pdMS_TO_TICKS(2000U));
     }
     /* USER CODE END StartDefaultTask */
@@ -333,6 +334,80 @@ static aht21_status_t aht21_delay_ms_myown(uint32_t delay_ms)
 }
 #endif
 
+
+/** @brief Creates a message queue; failure leaves no handle. */
+static aht21_status_t aht21_queue_create_myown(uint32_t capacity,
+                                               uint32_t item_size, void **queue)
+{
+    osMessageQueueId_t handle;
+    if (queue == NULL || capacity == 0U || item_size == 0U)
+    {
+        return AHT21_ERRORPARAMETER;
+    }
+    *queue = NULL;
+    handle = osMessageQueueNew(capacity, item_size, NULL);
+    if (handle == NULL)
+    {
+        return AHT21_ERRORNOMEMORY;
+    }
+    *queue = handle;
+    return AHT21_OK;
+}
+
+static aht21_status_t aht21_queue_delete_myown(void *queue)
+{
+    return osMessageQueueDelete((osMessageQueueId_t)queue) == osOK ?
+        AHT21_OK : AHT21_ERROR;
+}
+
+static aht21_status_t aht21_queue_put_myown(void *queue, const void *item)
+{
+    osStatus_t ret = osMessageQueuePut((osMessageQueueId_t)queue, item, 0U, 0U);
+    // timeout=0：APP 不等待队列腾位置，队列满必须返回失败。
+    if (ret == osOK) return AHT21_OK;
+    if (ret == osErrorResource) return AHT21_ERRORRESOURCE;
+    return AHT21_ERROR;
+}
+
+static aht21_status_t aht21_queue_get_myown(void *queue, void *item,
+                                            uint32_t timeout_ms)
+{
+    uint32_t ticks;
+    uint64_t converted;
+    osStatus_t ret;
+    if (timeout_ms == AHT21_WAIT_FOREVER)
+    {
+        ticks = osWaitForever;
+    }
+    else
+    {
+        converted = ((uint64_t)timeout_ms * osKernelGetTickFreq() + 999U) / 1000U;
+        if (converted >= osWaitForever) return AHT21_ERRORPARAMETER;
+        ticks = (uint32_t)converted;
+    }
+    ret = osMessageQueueGet((osMessageQueueId_t)queue, item, NULL, ticks);
+    if (ret == osOK) return AHT21_OK;
+    if (ret == osErrorTimeout) return AHT21_ERRORTIMEOUT;
+    if (ret == osErrorResource) return AHT21_ERRORRESOURCE;
+    return AHT21_ERROR;
+}
+
+static aht21_status_t aht21_thread_create_myown(aht21_worker_entry_t entry,
+                                                void *argument, void **thread)
+{
+    static const osThreadAttr_t attributes = {
+        .name = "aht21_worker",
+        .stack_size = 2048U,
+        .priority = osPriorityNormal
+    };
+    osThreadId_t handle;
+    if (entry == NULL || thread == NULL) return AHT21_ERRORPARAMETER;
+    *thread = NULL;
+    handle = osThreadNew(entry, argument, &attributes);
+    if (handle == NULL) return AHT21_ERRORNOMEMORY;
+    *thread = handle;
+    return AHT21_OK;
+}
 /**
  * @brief Binds the real interfaces for phase 2 measurements.
  */
@@ -390,32 +465,24 @@ static aht21_status_t aht21_stage2_setup(void)
 static aht21_status_t aht21_application_setup(void)
 {
     static const aht21_handle_operations_t operations = {
-        .pf_get_time_ms = aht21_get_time_ms_myown
+        .pf_get_time_ms = aht21_get_time_ms_myown,
+
+        .pf_queue_create = aht21_queue_create_myown,
+        .pf_queue_delete = aht21_queue_delete_myown,
+        .pf_queue_put = aht21_queue_put_myown,
+        .pf_queue_get = aht21_queue_get_myown,
+        .pf_thread_create = aht21_thread_create_myown,
+        .pf_delay_ms = aht21_delay_ms_myown,
     };
     aht21_status_t ret;
-    bsp_aht21_driver_t *found = NULL;
-    aht21_device_id_t duplicate_id = AHT21_NOT_INITIALIZED;
-
     ret = aht21_handle_inst(&aht21_handle_instance, &operations);
     if (ret != AHT21_OK) return ret;
     ret = aht21_handle_register(&aht21_handle_instance, &aht21_driver_instance,
                                 &aht21_device_id);
     if (ret != AHT21_OK) return ret;
+    if (aht21_device_id != AHT21_1) return AHT21_ERROR;
 
-    if (aht21_device_id != AHT21_1 ||
-        aht21_handle_lookup(&aht21_handle_instance, AHT21_1, &found) != AHT21_OK ||
-        found != &aht21_driver_instance ||
-        aht21_handle_register(&aht21_handle_instance, &aht21_driver_instance,
-                              &duplicate_id) != AHT21_ERRORRESOURCE)
-        return AHT21_ERROR;
-
-    // 验证非法 ID，避免访问注册表之外的位置。
-    if (aht21_handle_lookup(&aht21_handle_instance, AHT21_NOT_INITIALIZED,
-                            &found) != AHT21_ERRORPARAMETER)
-        return AHT21_ERROR;
-    printf("AHT21 stage3: shared registration checks passed, id=%u\r\n",
-           (unsigned int)aht21_device_id);
-    return AHT21_OK;
+    return aht21_handle_start(&aht21_handle_instance);
 }
 
 static void aht21_halt(aht21_status_t ret)
@@ -435,3 +502,27 @@ static void aht21_print_sample(const char *prefix, const aht21_sample_t *sample)
            (unsigned long)(magnitude / 100U), (unsigned long)(magnitude % 100U),
            (unsigned long)(humidity / 100U), (unsigned long)(humidity % 100U));
 }
+
+static void aht21_app_result(const aht21_result_t *result, void *context)
+{
+    (void)context;
+    if (result->kind == AHT21_RESULT_DELIVERED_ONLY)
+    {
+        printf("AHT21 stage4: delivered device=%u request=%lu; no measurement\r\n",
+               (unsigned int)result->device_id, (unsigned long)result->request_id);
+        return;
+    }
+    if (result->status != AHT21_OK || result->sample_valid == 0U)
+    {
+        printf("AHT21 result: device=%u request=%lu failed=%d\r\n",
+               (unsigned int)result->device_id, (unsigned long)result->request_id,
+               (int)result->status);
+        return;
+    }
+    printf("AHT21 result: device=%u request=%lu cached=%u time=%lu ms\r\n",
+           (unsigned int)result->device_id, (unsigned long)result->request_id,
+           (unsigned int)result->from_cache, (unsigned long)result->timestamp_ms);
+    aht21_print_sample("AHT21", &result->sample);
+}
+
+/* USER CODE END Application */

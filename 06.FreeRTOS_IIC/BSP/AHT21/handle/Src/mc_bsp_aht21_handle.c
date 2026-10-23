@@ -87,3 +87,120 @@ aht21_status_t aht21_handle_lookup(bsp_aht21_handle_t *self,
     uint32_t slot;
     return aht21_handle_resolve(self, device_id, &slot, driver);
 }
+
+/** @brief Runs the service consumer in its own task. */
+static void aht21_handle_worker(void *argument)
+{
+    bsp_aht21_handle_t *self = (bsp_aht21_handle_t *)argument;
+    for (;;)
+    {
+        aht21_status_t ret = aht21_handle_process_one(self, AHT21_WAIT_FOREVER);
+        if (ret != AHT21_OK)
+        {
+            // 正常时阻塞在队列；OS 异常时稍作等待，避免错误循环占满 CPU。
+#ifdef DEBUG
+            DEBUG_OUT("AHT21 worker: queue/process error=%d\r\n", (int)ret);
+#endif
+            (void)self->ops->pf_delay_ms(1U);
+        }
+    }
+}
+
+/** @brief Creates the queue before starting the consumer task. */
+aht21_status_t aht21_handle_start(bsp_aht21_handle_t *self)
+{
+    aht21_status_t ret;
+    aht21_status_t cleanup_ret;
+    if (self == NULL || self->is_inited == 0U || self->ops == NULL)
+    {
+        return AHT21_ERRORPARAMETER;
+    }
+    if (self->is_running != 0U || 
+        self->device_count == 0U ||
+        self->queue_context != NULL)
+    {
+        return AHT21_ERRORRESOURCE;
+    }
+    if (self->ops->pf_queue_create == NULL || self->ops->pf_queue_delete == NULL ||
+        self->ops->pf_queue_put == NULL || self->ops->pf_queue_get == NULL ||
+        self->ops->pf_thread_create == NULL || self->ops->pf_delay_ms == NULL)
+    {
+        return AHT21_ERRORPARAMETER;
+    }
+    ret = self->ops->pf_queue_create(AHT21_QUEUE_CAPACITY,
+                                    sizeof(aht21_request_t), &self->queue_context);
+    if (ret != AHT21_OK)
+    {
+        return ret; // 适配器约定：创建失败不遗留句柄。
+    }
+    // worker 可能在创建函数返回前运行，所以先准备好它需要的状态。
+    // 启动函数只由一个任务调用；返回成功后才把服务交给其他 APP 使用。
+    self->is_running = 1U;
+    ret = self->ops->pf_thread_create(aht21_handle_worker, self,
+                                     &self->thread_context);
+    if (ret != AHT21_OK)
+    {
+        self->is_running = 0U;
+        cleanup_ret = self->ops->pf_queue_delete(self->queue_context);
+        if (cleanup_ret == AHT21_OK)
+        {
+            self->queue_context = NULL;
+        }
+        else
+        {
+            // 保留句柄，阻止盲目重试覆盖资源。
+#ifdef DEBUG
+            DEBUG_OUT("AHT21 handle: queue rollback failed\r\n");
+#endif
+        }
+        return ret;
+    }
+    return AHT21_OK;
+}
+
+/** @brief Copies one validated request into the queue without waiting. */
+aht21_status_t aht21_handle_submit(bsp_aht21_handle_t *self,
+                                    const aht21_request_t *request)
+{
+    bsp_aht21_driver_t *driver;
+    aht21_request_t normalized;
+    uint32_t slot;
+    aht21_status_t ret;
+    if (self == NULL || request == NULL || request->callback == NULL)
+        return AHT21_ERRORPARAMETER;
+    if (self->is_running == 0U || self->queue_context == NULL)
+        return AHT21_ERRORRESOURCE;
+
+    ret = aht21_handle_resolve(self, request->device_id, &slot, &driver);
+    if (ret != AHT21_OK) return ret;
+    normalized = *request;
+    normalized.device_id = (aht21_device_id_t)slot;
+    // 将已验证的设备编号随请求入队，供 worker 和缓存使用。
+    return self->ops->pf_queue_put(self->queue_context, &normalized);
+}
+
+/** @brief Receives one request and publishes exactly one completion. */
+aht21_status_t aht21_handle_process_one(bsp_aht21_handle_t *self,
+                                         uint32_t timeout_ms)
+{
+    aht21_request_t request;
+    aht21_result_t result;
+    aht21_status_t ret;
+    if (self == NULL || self->is_running == 0U || self->queue_context == NULL)
+    {
+        return AHT21_ERRORRESOURCE;
+    }
+    ret = self->ops->pf_queue_get(self->queue_context, &request, timeout_ms);
+    if (ret != AHT21_OK)
+    {
+        return ret; // 没有取到请求，就没有对应的完成回调。
+    }
+    memset(&result, 0, sizeof(result));
+    result.device_id = request.device_id;
+    result.request_id = request.request_id;
+    result.kind = AHT21_RESULT_DELIVERED_ONLY;
+    result.status = AHT21_OK; // 仅送达，sample_valid 仍为 0。
+    // callback 在 worker 上下文执行；不要在里面等待本服务的下一次结果。
+    request.callback(&result, request.callback_context);
+    return AHT21_OK; // 已处理一条；测量错误记录在 result.status 中。
+}
