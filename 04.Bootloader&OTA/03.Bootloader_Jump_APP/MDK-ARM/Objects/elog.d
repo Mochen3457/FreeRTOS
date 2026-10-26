@@ -1,9 +1,0 @@
-.\objects\elog.o: ..\Middlewares\easylogger\src\elog.c
-.\objects\elog.o: ..\Middlewares\easylogger\inc\elog.h
-.\objects\elog.o: ..\Middlewares\easylogger\inc\elog_cfg.h
-.\objects\elog.o: E:\ProgramFile\MDK\Core\ARM\ARMCC\Bin\..\include\stdint.h
-.\objects\elog.o: E:\ProgramFile\MDK\Core\ARM\ARMCC\Bin\..\include\stddef.h
-.\objects\elog.o: E:\ProgramFile\MDK\Core\ARM\ARMCC\Bin\..\include\stdbool.h
-.\objects\elog.o: E:\ProgramFile\MDK\Core\ARM\ARMCC\Bin\..\include\string.h
-.\objects\elog.o: E:\ProgramFile\MDK\Core\ARM\ARMCC\Bin\..\include\stdarg.h
-.\objects\elog.o: E:\ProgramFile\MDK\Core\ARM\ARMCC\Bin\..\include\stdio.h
