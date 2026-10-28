@@ -11,11 +11,12 @@
  *
  * @author Mochen
  *
- * @brief Defines AHT21 handle registration and shared service interfaces.
+ * @brief Defines AHT21 device registration, requests and per-device caches.
  *
  * Usage:
  * Zero-initialize the handle and bind persistent service operations.
  * Register initialized driver objects before starting the service.
+ * Submit requests after startup and consume samples through callbacks.
  *
  * @version V1.0 2026-10-21
  *
@@ -94,6 +95,14 @@ typedef struct {
 
     void *queue_context;
     void *thread_context;
+
+    // 每个设备 ID 独立保存缓存，只有 worker 读写，APP 不直接访问。
+    struct {
+        uint8_t valid;          // 1：缓存有有效数据；仍需检查时间是否过期。
+        uint32_t timestamp_ms; // 本次成功采样完成时的毫秒时间。
+        aht21_sample_t sample; // 最近一次成功测量的温湿度。
+    } cache[AHT21_HANDLE_CAPACITY];
+    uint32_t cache_max_age_ms; // 默认 1000 ms；启动前设为 0 可禁用缓存。
 } bsp_aht21_handle_t;
 
 // self 须清零；ops 和 driver 必须长期有效；所有注册在启动 worker 前完成。

@@ -122,7 +122,7 @@ void MX_FREERTOS_Init(void) {
 
 /* USER CODE BEGIN Header_StartDefaultTask */
 /**
-  * @brief  阶段 4 的装配和 APP 示例
+  * @brief  阶段 5：装配服务，提交采样请求并观察独立缓存。
   * @param  argument 未使用
   * @retval None
   */
@@ -150,12 +150,12 @@ void StartDefaultTask(void *argument)
     for (;;)
     {
 
-        // 每轮提交两条：阶段 4 看送达顺序；阶段 5 看第二条命中缓存。
+        // 每 2 秒连续提交两条：第一条重新测量，第二条复用 1 秒内的缓存。
         for (index = 0U; index < 2U; ++index)
         {
             request.device_id = AHT21_1; // 当前只使用第一个设备。
             request.request_id = ++request_id;
-            request.force_fresh = 0U;
+            request.force_fresh = 0U; // 改为 1U 时，每条请求都要求重新测量。
             request.callback = aht21_app_result;
             request.callback_context = NULL;
             ret = aht21_handle_submit(&aht21_handle_instance, &request);
@@ -482,7 +482,12 @@ static aht21_status_t aht21_application_setup(void)
     if (ret != AHT21_OK) return ret;
     if (aht21_device_id != AHT21_1) return AHT21_ERROR;
 
-    return aht21_handle_start(&aht21_handle_instance);
+    ret = aht21_handle_start(&aht21_handle_instance);
+    if (ret != AHT21_OK) return ret;
+    printf("AHT21 stage5: service started, device=%u, cache=%lu ms\r\n",
+           (unsigned int)aht21_device_id,
+           (unsigned long)aht21_handle_instance.cache_max_age_ms);
+    return AHT21_OK;
 }
 
 static void aht21_halt(aht21_status_t ret)
@@ -506,10 +511,10 @@ static void aht21_print_sample(const char *prefix, const aht21_sample_t *sample)
 static void aht21_app_result(const aht21_result_t *result, void *context)
 {
     (void)context;
-    if (result->kind == AHT21_RESULT_DELIVERED_ONLY)
+    // 回调在 aht21_worker 中执行；本例直接打印，不等待下一条采样结果。
+    if (result->kind != AHT21_RESULT_MEASUREMENT)
     {
-        printf("AHT21 stage4: delivered device=%u request=%lu; no measurement\r\n",
-               (unsigned int)result->device_id, (unsigned long)result->request_id);
+        printf("AHT21 result: unexpected kind=%d\r\n", (int)result->kind);
         return;
     }
     if (result->status != AHT21_OK || result->sample_valid == 0U)

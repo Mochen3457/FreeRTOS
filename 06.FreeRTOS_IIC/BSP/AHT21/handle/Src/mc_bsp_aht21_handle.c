@@ -3,8 +3,8 @@
  * All Rights Reserved.
  * @file mc_bsp_aht21_handle.c
  * @author Mochen
- * @brief Registers devices and processes bridged sampling requests.
- * @version V1.0 2026-10-20
+ * @brief Registers devices and processes asynchronous sampling with caches.
+ * @version V1.1 2026-10-21
  * @note 1 tab == 4 spaces
  *****************************************************************************/
 #include "mc_bsp_aht21_handle.h"
@@ -49,7 +49,7 @@ aht21_status_t aht21_handle_inst(bsp_aht21_handle_t *self,
     }
     memset(self, 0, sizeof(*self));
     self->ops = ops;
-    
+    self->cache_max_age_ms = AHT21_CACHE_MAX_AGE_MS;
     self->is_inited = 1U;
     return AHT21_OK;
 }
@@ -86,6 +86,83 @@ aht21_status_t aht21_handle_lookup(bsp_aht21_handle_t *self,
 {
     uint32_t slot;
     return aht21_handle_resolve(self, device_id, &slot, driver);
+}
+
+/** @brief Resolves cache policy and performs at most one driver measurement. */
+static void aht21_handle_measure(bsp_aht21_handle_t *self,
+                                  const aht21_request_t *request,
+                                  aht21_result_t *result)
+{
+    bsp_aht21_driver_t *driver;
+    uint32_t now_ms;
+    uint32_t cache_index;
+    aht21_sample_t sample;
+    aht21_status_t ret;
+
+    result->kind = AHT21_RESULT_MEASUREMENT;
+    ret = aht21_handle_resolve(self, request->device_id, &cache_index, &driver);
+    if (ret != AHT21_OK)
+    {
+        result->status = ret;
+        return;
+    }
+    result->device_id = (aht21_device_id_t)cache_index;
+    ret = self->ops->pf_get_time_ms(&now_ms);
+    if (ret != AHT21_OK)
+    {
+        result->status = ret;
+        return;
+    }
+
+    // 未强制采样、缓存启用且未过期时，直接返回本设备的缓存。
+    // 无符号减法可处理本次短缓存有效期内的毫秒计数回绕。
+    if (request->force_fresh == 0U && self->cache_max_age_ms != 0U &&
+        self->cache[cache_index].valid != 0U &&
+        (uint32_t)(now_ms - self->cache[cache_index].timestamp_ms) <
+            self->cache_max_age_ms)
+    {
+        result->sample = self->cache[cache_index].sample;
+        result->timestamp_ms = self->cache[cache_index].timestamp_ms;
+        result->from_cache = 1U;
+        result->sample_valid = 1U;
+        result->status = AHT21_OK;
+        return;
+    }
+
+    // 需要新测量：先使旧缓存失效，失败时不会把旧数据当成新结果。
+    self->cache[cache_index].valid = 0U;
+    if (driver->is_sensor_ready == 0U)
+    {
+        ret = driver->pf_init(driver);
+        if (ret != AHT21_OK)
+        {
+            result->status = ret;
+            return;
+        }
+    }
+
+    // AHT21 命令、忙位轮询、测量超时和数据换算仍由 driver 负责。
+    ret = driver->pf_read_temp_humi(driver, &sample);
+    if (ret != AHT21_OK)
+    {
+        result->status = ret;
+        return;
+    }
+    ret = self->ops->pf_get_time_ms(&now_ms);
+    if (ret != AHT21_OK)
+    {
+        result->status = ret;
+        return;
+    }
+
+    // 测量和取时间全部成功后，才发布新缓存和本次请求的结果。
+    self->cache[cache_index].sample = sample;
+    self->cache[cache_index].timestamp_ms = now_ms;
+    self->cache[cache_index].valid = 1U;
+    result->sample = sample;
+    result->timestamp_ms = now_ms;
+    result->sample_valid = 1U;
+    result->status = AHT21_OK;
 }
 
 /** @brief Runs the service consumer in its own task. */
@@ -198,8 +275,7 @@ aht21_status_t aht21_handle_process_one(bsp_aht21_handle_t *self,
     memset(&result, 0, sizeof(result));
     result.device_id = request.device_id;
     result.request_id = request.request_id;
-    result.kind = AHT21_RESULT_DELIVERED_ONLY;
-    result.status = AHT21_OK; // 仅送达，sample_valid 仍为 0。
+    aht21_handle_measure(self, &request, &result);
     // callback 在 worker 上下文执行；不要在里面等待本服务的下一次结果。
     request.callback(&result, request.callback_context);
     return AHT21_OK; // 已处理一条；测量错误记录在 result.status 中。
