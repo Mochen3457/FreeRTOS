@@ -340,7 +340,7 @@
               <MiscControls></MiscControls>
               <Define>USE_HAL_DRIVER,STM32F411xE</Define>
               <Undefine></Undefine>
-              <IncludePath>../Core/Inc;../Core/IIC;../Drivers/STM32F4xx_HAL_Driver/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy;../Middlewares/Third_Party/FreeRTOS/Source/include;../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2;../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F;../Drivers/CMSIS/Device/ST/STM32F4xx/Include;../Drivers/CMSIS/Include;..\RTT;..\easylogger\inc;..\BSP\IIC;..\BSP\AHT21\driver\Src;..\BSP\AHT21\driver\Inc;..\BSP\AHT21\handle\Src;..\BSP\AHT21\handle\Inc</IncludePath>
+              <IncludePath>../Core/Inc;../Core/IIC;../Drivers/STM32F4xx_HAL_Driver/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy;../Middlewares/Third_Party/FreeRTOS/Source/include;../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2;../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F;../Drivers/CMSIS/Device/ST/STM32F4xx/Include;../Drivers/CMSIS/Include;..\RTT;..\easylogger\inc;..\BSP\IIC;..\BSP\AHT21\driver\Src;..\BSP\AHT21\driver\Inc;..\BSP\AHT21\handle\Src;..\BSP\AHT21\handle\Inc;..\System;..\APP</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -653,6 +653,26 @@
               <FileName>mc_bsp_aht21_handle.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\BSP\AHT21\handle\Src\mc_bsp_aht21_handle.c</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>System</GroupName>
+          <Files>
+            <File>
+              <FileName>aht21_system.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\System\aht21_system.c</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>APP</GroupName>
+          <Files>
+            <File>
+              <FileName>app_aht21.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\APP\app_aht21.c</FilePath>
             </File>
           </Files>
         </Group>

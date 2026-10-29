@@ -135,7 +135,7 @@ static aht21_status_t aht21_write_command(
 #ifdef DEBUG
         DEBUG_OUT("AHT21 ERROR: command START failed\r\n");
 #endif
-        return aht21_finish_transfer(self, ret);
+        return ret; // START 失败时未取得总线锁，不发送 STOP，也不释放别人的锁。
     }
 
     ret = aht21_send_byte_ack(self, AHT21_IIC_WRITE_ADDR);
@@ -170,7 +170,7 @@ static aht21_status_t aht21_read_bytes(
 #ifdef DEBUG
         DEBUG_OUT("AHT21 ERROR: read START failed\r\n");
 #endif
-        return aht21_finish_transfer(self, ret);
+        return ret; // START 失败时未取得总线锁，不发送 STOP，也不释放别人的锁。
     }
 
     ret = aht21_send_byte_ack(self, AHT21_IIC_READ_ADDR);

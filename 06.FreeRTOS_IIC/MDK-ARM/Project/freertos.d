@@ -42,8 +42,3 @@ project\freertos.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim_ex.h
 project\freertos.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_uart.h
 project\freertos.o: ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os.h
 project\freertos.o: ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os2.h
-project\freertos.o: ..\BSP\IIC\iic_hal.h
-project\freertos.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdbool.h
-project\freertos.o: ..\BSP\AHT21\handle\Inc\mc_bsp_aht21_handle.h
-project\freertos.o: ..\BSP\AHT21\driver\Inc\mc_bsp_aht21_driver.h
-project\freertos.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdio.h

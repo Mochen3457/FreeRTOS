@@ -44,6 +44,8 @@
 "project\iic_hal.o"
 "project\mc_bsp_aht21_driver.o"
 "project\mc_bsp_aht21_handle.o"
+"project\aht21_system.o"
+"project\app_aht21.o"
 --strict --scatter "Project\Project.sct"
 --summary_stderr --info summarysizes --map --load_addr_map_info --xref --callgraph --symbols
 --info sizes --info totals --info unused --info veneers
