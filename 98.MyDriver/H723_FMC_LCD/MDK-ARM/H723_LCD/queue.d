@@ -1,0 +1,15 @@
+h723_lcd\queue.o: ..\FreeRTOS\Src\queue.c
+h723_lcd\queue.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdlib.h
+h723_lcd\queue.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\string.h
+h723_lcd\queue.o: ../FreeRTOS/Inc/FreeRTOS.h
+h723_lcd\queue.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stddef.h
+h723_lcd\queue.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
+h723_lcd\queue.o: ../Core/Inc/FreeRTOSConfig.h
+h723_lcd\queue.o: ../FreeRTOS/Inc/projdefs.h
+h723_lcd\queue.o: ../FreeRTOS/Inc/portable.h
+h723_lcd\queue.o: ../FreeRTOS/Inc/deprecated_definitions.h
+h723_lcd\queue.o: ../FreeRTOS/Inc/portmacro.h
+h723_lcd\queue.o: ../FreeRTOS/Inc/mpu_wrappers.h
+h723_lcd\queue.o: ../FreeRTOS/Inc/task.h
+h723_lcd\queue.o: ../FreeRTOS/Inc/list.h
+h723_lcd\queue.o: ../FreeRTOS/Inc/queue.h

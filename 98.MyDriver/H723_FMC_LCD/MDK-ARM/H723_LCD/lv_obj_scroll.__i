@@ -1,0 +1,5 @@
+--c99 --gnu -c --cpu Cortex-M7.fp.dp -g -O3 --apcs=interwork --split_sections -I ../Core/Inc -I ../../Drivers/STM32H7xx_HAL_Driver/Inc -I ../Drivers/STM32H7xx_HAL_Driver/Inc -I ../Drivers/STM32H7xx_HAL_Driver/Inc/Legacy -I ../Drivers/CMSIS/Device/ST/STM32H7xx/Include -I ../Drivers/CMSIS/Include -I ../BSP -I ../Middlewares/LVGL -I ../Middlewares/LVGL/src -I ../Middlewares/LVGL/porting -I ../FreeRTOS/Inc
+-I.\RTE\_H723_LCD
+-ID:\Keil5\Arm\Packs\ARM\CMSIS\6.3.0\CMSIS\Core\Include
+-D__UVISION_VERSION="543" -DSTM32H723xx -D_RTE_ -DUSE_PWR_LDO_SUPPLY -DUSE_HAL_DRIVER -DSTM32H723xx -DLV_CONF_INCLUDE_SIMPLE
+-o h723_lcd\lv_obj_scroll.o --omf_browse h723_lcd\lv_obj_scroll.crf --depend h723_lcd\lv_obj_scroll.d "..\Middlewares\LVGL\src\core\lv_obj_scroll.c"

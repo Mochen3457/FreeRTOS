@@ -1,0 +1,11 @@
+h723_lcd\lv_ll.o: ..\Middlewares\LVGL\src\misc\lv_ll.c
+h723_lcd\lv_ll.o: ..\Middlewares\LVGL\src\misc\lv_ll.h
+h723_lcd\lv_ll.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
+h723_lcd\lv_ll.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stddef.h
+h723_lcd\lv_ll.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdbool.h
+h723_lcd\lv_ll.o: ..\Middlewares\LVGL\src\misc\lv_mem.h
+h723_lcd\lv_ll.o: ..\Middlewares\LVGL\src\misc\../lv_conf_internal.h
+h723_lcd\lv_ll.o: ..\Middlewares\LVGL\src\misc\../lv_conf_kconfig.h
+h723_lcd\lv_ll.o: ../Middlewares/LVGL/lv_conf.h
+h723_lcd\lv_ll.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\string.h
+h723_lcd\lv_ll.o: ..\Middlewares\LVGL\src\misc\lv_types.h

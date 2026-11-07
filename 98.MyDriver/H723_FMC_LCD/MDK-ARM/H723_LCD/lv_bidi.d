@@ -1,0 +1,17 @@
+h723_lcd\lv_bidi.o: ..\Middlewares\LVGL\src\misc\lv_bidi.c
+h723_lcd\lv_bidi.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stddef.h
+h723_lcd\lv_bidi.o: ..\Middlewares\LVGL\src\misc\lv_bidi.h
+h723_lcd\lv_bidi.o: ..\Middlewares\LVGL\src\misc\../lv_conf_internal.h
+h723_lcd\lv_bidi.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
+h723_lcd\lv_bidi.o: ..\Middlewares\LVGL\src\misc\../lv_conf_kconfig.h
+h723_lcd\lv_bidi.o: ../Middlewares/LVGL/lv_conf.h
+h723_lcd\lv_bidi.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdbool.h
+h723_lcd\lv_bidi.o: ..\Middlewares\LVGL\src\misc\lv_txt.h
+h723_lcd\lv_bidi.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdarg.h
+h723_lcd\lv_bidi.o: ..\Middlewares\LVGL\src\misc\lv_area.h
+h723_lcd\lv_bidi.o: ..\Middlewares\LVGL\src\misc\../font/lv_font.h
+h723_lcd\lv_bidi.o: ..\Middlewares\LVGL\src\misc\../font/lv_symbol_def.h
+h723_lcd\lv_bidi.o: ..\Middlewares\LVGL\src\misc\lv_printf.h
+h723_lcd\lv_bidi.o: ..\Middlewares\LVGL\src\misc\lv_types.h
+h723_lcd\lv_bidi.o: ..\Middlewares\LVGL\src\misc\../misc/lv_mem.h
+h723_lcd\lv_bidi.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\string.h

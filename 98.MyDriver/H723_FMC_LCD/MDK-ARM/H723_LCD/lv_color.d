@@ -1,0 +1,13 @@
+h723_lcd\lv_color.o: ..\Middlewares\LVGL\src\misc\lv_color.c
+h723_lcd\lv_color.o: ..\Middlewares\LVGL\src\misc\lv_color.h
+h723_lcd\lv_color.o: ..\Middlewares\LVGL\src\misc\../lv_conf_internal.h
+h723_lcd\lv_color.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
+h723_lcd\lv_color.o: ..\Middlewares\LVGL\src\misc\../lv_conf_kconfig.h
+h723_lcd\lv_color.o: ../Middlewares/LVGL/lv_conf.h
+h723_lcd\lv_color.o: ..\Middlewares\LVGL\src\misc\lv_assert.h
+h723_lcd\lv_color.o: ..\Middlewares\LVGL\src\misc\lv_log.h
+h723_lcd\lv_color.o: ..\Middlewares\LVGL\src\misc\lv_types.h
+h723_lcd\lv_color.o: ..\Middlewares\LVGL\src\misc\lv_mem.h
+h723_lcd\lv_color.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stddef.h
+h723_lcd\lv_color.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\string.h
+h723_lcd\lv_color.o: ..\Middlewares\LVGL\src\misc\lv_math.h

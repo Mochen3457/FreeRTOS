@@ -1,0 +1,16 @@
+h723_lcd\lv_font.o: ..\Middlewares\LVGL\src\font\lv_font.c
+h723_lcd\lv_font.o: ..\Middlewares\LVGL\src\font\lv_font.h
+h723_lcd\lv_font.o: ..\Middlewares\LVGL\src\font\../lv_conf_internal.h
+h723_lcd\lv_font.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
+h723_lcd\lv_font.o: ..\Middlewares\LVGL\src\font\../lv_conf_kconfig.h
+h723_lcd\lv_font.o: ../Middlewares/LVGL/lv_conf.h
+h723_lcd\lv_font.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stddef.h
+h723_lcd\lv_font.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdbool.h
+h723_lcd\lv_font.o: ..\Middlewares\LVGL\src\font\lv_symbol_def.h
+h723_lcd\lv_font.o: ..\Middlewares\LVGL\src\font\../misc/lv_area.h
+h723_lcd\lv_font.o: ..\Middlewares\LVGL\src\font\../misc/lv_utils.h
+h723_lcd\lv_font.o: ..\Middlewares\LVGL\src\font\../misc/lv_log.h
+h723_lcd\lv_font.o: ..\Middlewares\LVGL\src\font\../misc/lv_types.h
+h723_lcd\lv_font.o: ..\Middlewares\LVGL\src\font\../misc/lv_assert.h
+h723_lcd\lv_font.o: ..\Middlewares\LVGL\src\font\../misc/lv_mem.h
+h723_lcd\lv_font.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\string.h
