@@ -1,5 +1,0 @@
---cpu Cortex-M7.fp.dp -g --apcs=interwork 
--I.\RTE\_H723_LCD
--ID:\Keil5\Arm\Packs\ARM\CMSIS\6.3.0\CMSIS\Core\Include
---pd "__UVISION_VERSION SETA 543" --pd "STM32H723xx SETA 1" --pd "_RTE_ SETA 1"
---list startup_stm32h723xx.lst --xref -o h723_lcd\startup_stm32h723xx.o --depend h723_lcd\startup_stm32h723xx.d "startup_stm32h723xx.s"

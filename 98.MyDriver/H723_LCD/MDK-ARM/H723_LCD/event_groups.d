@@ -1,0 +1,15 @@
+h723_lcd\event_groups.o: ../Middlewares/Third_Party/FreeRTOS/Source/event_groups.c
+h723_lcd\event_groups.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdlib.h
+h723_lcd\event_groups.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/FreeRTOS.h
+h723_lcd\event_groups.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stddef.h
+h723_lcd\event_groups.o: D:\Keil5\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
+h723_lcd\event_groups.o: ../Core/Inc/FreeRTOSConfig.h
+h723_lcd\event_groups.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/projdefs.h
+h723_lcd\event_groups.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/portable.h
+h723_lcd\event_groups.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/deprecated_definitions.h
+h723_lcd\event_groups.o: ../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM7/r0p1/portmacro.h
+h723_lcd\event_groups.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/mpu_wrappers.h
+h723_lcd\event_groups.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/task.h
+h723_lcd\event_groups.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/list.h
+h723_lcd\event_groups.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/timers.h
+h723_lcd\event_groups.o: ../Middlewares/Third_Party/FreeRTOS/Source/include/event_groups.h
